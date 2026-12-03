@@ -146,9 +146,11 @@ const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorag
 let S={bk:[],info:{},plists:null,slists:[],mapOpen:true,user:null,local:JSON.parse(ls('tl_trips')||'[]'),cloud:[],tid:null,trip:null,exps:[],tab:'exp',flt:'all',me:null,ef:{},u1:null,u2:null,u3:null};
 
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)}
-function sheet(h){$('#sbody').innerHTML=h;$('#sheet').classList.add('on')}
+const NOMEM=['fa','fn','sm','stn','fpn','hpn','fnt','hnt','lnn','sl','fln','hln','fnote'];
+function noMem(root){root.querySelectorAll('input,textarea').forEach(el=>{if(NOMEM.includes(el.id)||/^p_/.test(el.id)||el.classList.contains('sv')){el.setAttribute('autocomplete','off');el.setAttribute('autocorrect','off');el.setAttribute('spellcheck','false')}})}
+function sheet(h){$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'))}
 function closeSheet(){$('#sheet').classList.remove('on')}
-function sheet2(h){$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on')}
+function sheet2(h){$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'))}
 function closeSheet2(){$('#sheet2').classList.remove('on')}
 
 /* ---------- trips list ---------- */
@@ -224,6 +226,9 @@ window.addEventListener('popstate',()=>{const t=new URLSearchParams(location.sea
 /* ---------- calculations ---------- */
 const M=()=>S.trip.members;
 const nm=id=>M().find(m=>m.id==id)?.name||'?';
+const actM=()=>M().filter(m=>!m.left);
+const memFor=ids=>M().filter(m=>!m.left||ids.includes(m.id));
+const whoVal=w=>(actM().every(m=>w.includes(m.id))&&w.every(id=>actM().some(m=>m.id==id)))?null:w;
 const BASE='TWD';
 const rate=c=>{c=c||S.trip.cur;if(c==BASE)return 1;const r=S.trip.rates?.[c];return r>0?r:(DEF[c]||1)};
 function owed(e){
@@ -287,7 +292,7 @@ function origView(){
   const pd=k=>S.trip.paid?.[k];
   return gs.map(({c,b,tr})=>{
     const rows=tr.map(t=>{const k=pk(c,t);return `<div class="row${pd(k)?' done':''}"><label class="chk"><input type="checkbox" data-a="paid" data-v="${k}" ${pd(k)?'checked':''}><span>${esc(nm(t[0]))} → ${esc(nm(t[1]))}</span></label><span class="amt">${money(t[2],c)}</span></div>`}).join('');
-    const box=`<div class="card"><b>${sym(c)} ${c}</b>${M().map(m=>{const v=r2(b[m.id]||0);return `<div class="row"><span>${esc(m.name)}</span><span class="amt ${v>0?'pos':v<0?'neg':''}">${v>0?'應收 ':v<0?'應付 ':''}${money(Math.abs(v),c)}</span></div>`}).join('')}<div class="sub" style="margin-top:8px">怎麼轉帳（勾選代表已支付）</div>${tr.length?rows:`<div class="sub">不用轉帳。</div>`}</div>`;
+    const box=`<div class="card"><b>${sym(c)} ${c}</b>${M().filter(m=>!m.left||r2(b[m.id]||0)!=0).map(m=>{const v=r2(b[m.id]||0);return `<div class="row"><span>${esc(m.name)}${m.left?'（已離開）':''}</span><span class="amt ${v>0?'pos':v<0?'neg':''}">${v>0?'應收 ':v<0?'應付 ':''}${money(Math.abs(v),c)}</span></div>`}).join('')}<div class="sub" style="margin-top:8px">怎麼轉帳（勾選代表已支付）</div>${tr.length?rows:`<div class="sub">不用轉帳。</div>`}</div>`;
     const twd=c!=BASE?`<div class="card"><b>折合新台幣</b> <small class="sub">匯率 ${c}：${rate(c).toFixed(4)}</small>${tr.length?tr.map(t=>`<div class="row${pd(pk(c,t))?' done':''}"><span>${esc(nm(t[0]))} → ${esc(nm(t[1]))}</span><span class="amt">${money(t[2]*rate(c),BASE)}</span></div>`).join(''):`<div class="sub">不用轉帳。</div>`}</div>`:'';
     return box+twd;
   }).join('');
@@ -437,7 +442,7 @@ function tripCards(ts){
   let last=-1,h='';
   rows.forEach(r=>{
     if(g(r)!==last){last=g(r);h+=`<div class="sub" style="margin:14px 4px 6px"><b>${titles[last]}</b></div>`}
-    const {t,i,st}=r,mem=i?(i.members||[]):[];
+    const {t,i,st}=r,mem=(i?(i.members||[]):[]).filter(m=>!m.left);
     const names=mem.length>3?mem.slice(0,3).map(m=>m.name).join('、')+' 等 '+mem.length+' 人':mem.map(m=>m.name).join('、');
     const n=i&&i.start&&i.end&&i.end>i.start?Math.round((new Date(i.end+'T00:00:00')-new Date(i.start+'T00:00:00'))/864e5)+1:0;
     h+=`<div class="card trip tcard" role="button" tabindex="0" data-a="open" data-v="${esc(t.id)}"><div class="row" style="margin:0"><b class="tn">${esc(i&&i.name?i.name:t.name)}</b>${st?`<span class="pill ${st.c}">${st.t}</span>`:''}</div>${(i&&i.start)||mem.length?`<div class="row" style="margin:6px 0 0;gap:10px">${i&&i.start?`<span class="sub" style="flex:none">${esc(fmtRange(i.start,i.end))}${n?' · '+n+' 天':''}</span>`:''}${mem.length?`<span class="mem" data-a="mems" data-v="${esc(t.id)}" style="justify-content:${i&&i.start?'flex-end':'flex-start'}"><span class="sub ell">${esc(names)}</span></span>`:''}</div>`:''}</div>`;
@@ -806,7 +811,7 @@ function expCsv(){
 function expPrint(){
   const t=S.trip,days=tripDays(),H=[];
   const th=(a)=>`<tr>${a.map(x=>`<th>${x}</th>`).join('')}</tr>`,td=(a)=>`<tr>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`;
-  H.push(`<h1>${esc(t.name)}</h1><p>${esc(fmtRange(t.start,t.end))}${t.desc?' ・ '+esc(t.desc):''}</p><p>旅伴：${esc(M().map(m=>m.name).join('、'))}</p>`);
+  H.push(`<h1>${esc(t.name)}</h1><p>${esc(fmtRange(t.start,t.end))}${t.desc?' ・ '+esc(t.desc):''}</p><p>旅伴：${esc(M().map(m=>m.name+(m.left?'（已離開）':'')).join('、'))}</p>`);
   const fl=flightsAll().sort((a,b)=>((a.d1||'')+(a.t1||'')).localeCompare((b.d1||'')+(b.t1||'')));
   if(fl.length)H.push(`<h2>機票</h2><table>${th(['類型','航班','路線','出發','抵達','代號','搭乘'])}${fl.map(b=>td([esc(b.dir||''),esc(b.no||''),esc((b.from||'?')+' → '+(b.to||'?')),esc(fmtT(b.d1,b.t1)),esc(fmtT(b.d2,b.t2)),esc(b.pnr||''),esc(whoText(b))])).join('')}</table>`);
   const ho=hotelsAll().sort((a,b)=>(a.d1||'').localeCompare(b.d1||''));
@@ -873,12 +878,12 @@ function bkView(){
   const hcard=b=>`<div class="card"><button class="stp" style="width:100%" data-a="editBk" data-v="${b.id}"><div class="row" style="margin:0"><b>${esc(b.name)}</b><span class="sub">${b.pnr?'編號 '+esc(b.pnr):''}${b.pc>0?' 照片 '+b.pc:''}</span></div><div class="sub">${esc(fmtT(b.d1,b.t1))} 入住 → ${esc(fmtT(b.d2,b.t2))} 退房${nights(b.d1,b.d2)?' · '+nights(b.d1,b.d2)+' 晚':''}</div><div class="sub">入住旅伴：${esc(whoText(b))}</div>${b.addr?`<div class="sub">${esc(b.addr)}</div>`:''}${b.note?`<div class="sub">${esc(b.note)}</div>`:''}</button><div style="margin-top:6px"><button class="g" style="padding:4px 14px;font-size:15px;margin:4px 6px 4px 0" data-a="bmap" data-v="${b.id}">在 Google 地圖開啟</button>${lksHtml(b)}</div></div>`;
   return `<div class="sub" style="margin:0 4px 8px"><b>機票</b>　設好時間後會自動排進行程</div>${fl.length?fl.map(fcard).join(''):`<div class="card sub">還沒有機票。按右下角「＋」新增。</div>`}<div class="sub" style="margin:14px 4px 8px"><b>飯店</b>　每天的路線可以從飯店出發、回到飯店</div>${ho.length?ho.map(hcard).join(''):`<div class="card sub">還沒有飯店。按右下角「＋」新增。</div>`}<button class="fab" data-a="newBk">＋ 新增機票／飯店</button>`;
 }
-const whoChips=()=>M().map(m=>`<button class="${S.bw.has(m.id)?'':'g'}" data-a="bwho" data-v="${m.id}">${esc(m.name)}</button>`).join('');
+const whoChips=()=>memFor([...S.bw]).map(m=>`<button class="${S.bw.has(m.id)?'':'g'}" data-a="bwho" data-v="${m.id}">${esc(m.name)}</button>`).join('');
 const locSt=o=>o.lat!=null?'已設定地圖位置':o.gurl?'已記下 Google 地圖連結':'還沒有地圖位置（可以略過）';
 function openFlight(id){
   const b=S.bk.find(x=>x.id==id)||{};S.bi=b.id||null;S.apt=null;S.sr=[];
   S.fl={from:{lat:b.fLat??null,lng:b.fLng??null,gurl:b.fG||null},to:{lat:b.tLat??null,lng:b.tLng??null,gurl:b.tG||null}};
-  S.bw=new Set(b.who&&b.who.length?b.who:M().map(m=>m.id));
+  S.bw=new Set(b.who&&b.who.length?b.who:actM().map(m=>m.id));
   sheet(`<h3>${b.id?'編輯機票':'新增機票'}</h3>
   <label>類型</label><select id="fdir">${['去程','回程','轉機／其他'].map(x=>`<option ${b.dir==x?'selected':''}>${x}</option>`).join('')}</select>
   <label>搭乘旅伴（時間不同就分開建立，每張勾各自的人）</label><div class="chips" id="bwho">${whoChips()}</div>
@@ -898,7 +903,7 @@ function openFlight(id){
 function openHotel(id){
   const b=S.bk.find(x=>x.id==id)||{};S.bi=b.id||null;S.apt=null;
   S.sf={id:b.id||null,lat:b.lat??null,lng:b.lng??null,gurl:b.gurl||null};S.sr=[];
-  S.bw=new Set(b.who&&b.who.length?b.who:M().map(m=>m.id));
+  S.bw=new Set(b.who&&b.who.length?b.who:actM().map(m=>m.id));
   sheet(`<h3>${b.id?'編輯飯店':'新增飯店'}</h3>
   <label>入住旅伴（有人住不同飯店就分開建立）</label><div class="chips" id="bwho">${whoChips()}</div>
   <label>飯店名稱</label><div class="row" style="gap:6px"><input id="sn" value="${esc(b.name||'')}" placeholder="例如：那霸 ○○ 飯店"><button data-a="srch" style="flex:none;padding:10px 16px">搜尋</button></div>
@@ -1038,7 +1043,7 @@ function pie(items){
   return `<svg viewBox="0 0 160 160" style="width:min(60vw,220px);display:block;margin:6px auto 10px" aria-hidden="true">${paths}</svg>${legend}<div class="row" style="margin-top:6px"><b>合計</b><b class="amt">${money(tot,BASE)}</b></div>`;
 }
 const statName=(k,by)=>{
-  if(by=='who')return nm(k);
+  if(by=='who'){const mm=M().find(x=>x.id==k);return nm(k)+(mm&&mm.left?'（已離開）':'')}
   if(by=='sub'){const [c,u]=k.split('|');if(c=='none')return '未分類';return catName(c)+(u&&u!='-'?' › '+(subName(c,u)||'其他'):'')}
   return k=='none'?'未分類':catName(k);
 };
@@ -1063,6 +1068,14 @@ function statsView(){
   const ch=(a,v,cur,t)=>`<button class="${cur==v?'':'g'}" style="padding:6px 14px" data-a="${a}" data-v="${v}">${t}</button>`;
   return `<div class="card"><b>統計</b><div class="chips" style="margin:8px 0 4px">${ch('stsc','all',sc,'全部')}${ch('stsc','me',sc,'我的')}</div><div class="chips" style="margin:0 0 4px">${ch('stby','cat',by,'依分類')}${ch('stby','sub',by,'依小分類')}${sc=='all'?ch('stby','who',by,'依旅伴'):''}</div>${pie(items)}${skip?`<div class="sub" style="margin-top:6px">待補充的 ${skip} 筆還不知道怎麼分，沒有算進這張圖。</div>`:''}</div>`;
 }
+/* member manager */
+const memRows=()=>S.mm.map((m,i)=>`<div class="card" style="padding:10px 12px"><input class="mn" data-i="${i}" value="${esc(m.name)}" aria-label="旅伴名字"><div class="btns" style="margin-top:8px"><button class="g" style="padding:6px 12px;font-size:15px" data-a="mleft" data-v="${i}">${m.left?'恢復為旅伴':'標記已離開'}</button><button class="d" style="padding:6px 12px;font-size:15px" data-a="mdel" data-v="${i}">刪除</button></div>${m.left?'<div class="sub" style="margin-top:4px">已離開：不會出現在新增的選項裡，舊帳照算。</div>':''}</div>`).join('');
+const mmSync=()=>document.querySelectorAll('#sheet2 .mn').forEach(el=>{const m=S.mm[+el.dataset.i];if(m)m.name=el.value.trim()||m.name});
+const memRef=id=>S.exps.some(e=>(e.payers&&id in e.payers)||(e.split&&e.split.w&&id in e.split.w))||S.bk.some(b=>(b.who||[]).includes(id));
+function openMembers(){
+  S.mm=JSON.parse(JSON.stringify(M()));
+  sheet2(`<h3>旅伴管理</h3><div class="sub" style="margin-bottom:8px">旅伴中途退出，請按「標記已離開」，這樣他之前的帳還會照算。已經有帳目或機票飯店的旅伴不能刪除。</div><div id="mml">${memRows()}</div><div class="row" style="gap:6px"><input id="mnew" placeholder="新增旅伴的名字"><button data-a="madd" style="flex:none;padding:10px 16px">新增</button></div><div class="btns"><button class="g" data-a="close2">取消</button><button data-a="msave">儲存</button></div>`);
+}
 /* categories manager (opens on top of whatever is open) */
 const catRows=()=>S.ct.map((c,i)=>`<div class="card" style="padding:10px 12px"><div class="row" style="gap:6px;margin:0 0 6px"><input class="cn" data-c="${i}" value="${esc(c.name)}" aria-label="大分類"><button class="d" style="flex:none;padding:8px 14px" data-a="cdel" data-v="${i}">刪除</button></div>${(c.subs||[]).map((u,k)=>`<div class="row" style="gap:6px;margin:4px 0 4px 16px"><input class="cn" data-c="${i}" data-s="${k}" value="${esc(u.name)}" aria-label="小分類"><button class="d" style="flex:none;padding:6px 12px" data-a="csdel" data-v="${i}|${k}">刪除</button></div>`).join('')}<div class="row" style="gap:6px;margin:6px 0 0 16px"><input class="cs" data-c="${i}" placeholder="新增小分類"><button class="g" style="flex:none;padding:8px 14px" data-a="csadd" data-v="${i}">新增</button></div></div>`).join('');
 const catSync=()=>document.querySelectorAll('#sheet2 .cn').forEach(el=>{const c=S.ct[+el.dataset.c];if(!c)return;if(el.dataset.s!==undefined){if(c.subs&&c.subs[+el.dataset.s])c.subs[+el.dataset.s].name=el.value.trim()}else c.name=el.value.trim()});
@@ -1074,7 +1087,7 @@ function openCats(){
 /* ---------- sheets ---------- */
 function openWho(){
   sheet(`<h3>你是哪一位？</h3><p class="sub">選到對應的名字後，可以按「改名」換成你想用的名字。這支手機會記住你的選擇。</p>
-  ${M().map(m=>`<button class="card trip" data-a="setMe" data-v="${m.id}">${esc(m.name)}</button>`).join('')}
+  ${actM().map(m=>`<button class="card trip" data-a="setMe" data-v="${m.id}">${esc(m.name)}</button>`).join('')}
   <label>名單裡沒有我</label><input id="nn" placeholder="輸入你的名字"><div class="btns"><button data-a="addMe">加入並選擇</button></div>`);
 }
 function newTripSheet(){
@@ -1086,7 +1099,7 @@ function newTripSheet(){
 }
 function openForm(id){
   const e=S.exps.find(x=>x.id==id)||{};S.ef=e;S.fcat=e.cat?cid(e.cat):null;S.fsub=e.sub||null;
-  const ms=M(),multi=e.payers&&Object.keys(e.payers).length>1,pid=(e.payers&&Object.keys(e.payers)[0])||S.me,t=e.split?.t||(!e.id&&S.flt=='per'?'personal':'');
+  const ms=memFor(Object.keys(e.payers||{}).concat(Object.keys(e.split&&e.split.w||{})));S.fms=ms;const multi=e.payers&&Object.keys(e.payers).length>1,pid=(e.payers&&Object.keys(e.payers)[0])||S.me,t=e.split?.t||(!e.id&&S.flt=='per'?'personal':'');
   const op=(v,n)=>`<option value="${v}" ${t==v?'selected':''}>${n}</option>`;
   sheet(`<h3>${e.id?'編輯帳目':'記一筆'}</h3>
   <div class="row" style="gap:6px"><select id="fc" style="width:44%">${curOpts(e.cur||ls('tl_cur_'+S.tid)||S.trip.cur)}</select><input id="fa" type="number" inputmode="decimal" placeholder="金額" value="${e.amount||''}"></div>
@@ -1104,7 +1117,7 @@ function openForm(id){
 }
 function spRows(){
   const e=S.ef,t=$('#fs').value,same=e.split&&e.split.t==t,w=same?e.split.w:{};
-  $('#sp').innerHTML=(t==''||t=='personal')?'':M().map(m=>{
+  $('#sp').innerHTML=(t==''||t=='personal')?'':(S.fms||actM()).map(m=>{
     const on=same?w[m.id]!==undefined:true;
     return `<div class="row"><label style="display:flex;align-items:center;margin:0;color:var(--tx);font-size:16px"><input type="checkbox" class="sc" value="${m.id}" ${on?'checked':''}>${esc(m.name)}</label>${t=='equal'?'':`<input type="number" inputmode="decimal" class="sv" data-m="${m.id}" value="${w[m.id]??(t=='share'?1:'')}" placeholder="${t=='share'?'份數':'金額'}">`}</div>`}).join('');
 }
@@ -1127,7 +1140,7 @@ async function saveExp(){
   let payers;
   if($('#fm').checked){
     payers={};let s=0;
-    M().forEach(m=>{const v=+$('#p_'+m.id).value;if(v>0){payers[m.id]=v;s+=v}});
+    (S.fms||actM()).forEach(m=>{const v=+$('#p_'+m.id).value;if(v>0){payers[m.id]=v;s+=v}});
     if(!s)payers={[$('#fp').value]:amt};
     else if(Math.abs(s-amt)>0.01)return toast((s>amt?'付款總額超過 ':'付款總額還差 ')+num(Math.abs(amt-s)));
   }else payers={[$('#fp').value]:amt};
@@ -1169,7 +1182,7 @@ function openSettings(){
   const T={light:['淺色','#f5efe5','#4a3b2d'],dark:['深色','#85745f','#fbf5ea']};
   let h=`<h3>設定</h3><label>主題顏色</label><div class="sw">${Object.entries(T).map(([k,v])=>`<button class="swb" data-a="theme" data-v="${k}" style="--c:${v[1]};color:${v[2]}">${k==th?'✓ ':''}${v[0]}</button>`).join('')}</div><label>底圖</label><div class="sw">${[['scene','地球'],['boy','男孩'],['girl','女孩'],['none','無']].map(([k,n])=>`<button class="swb" data-a="art" data-v="${k}" style="--c:var(--sec)">${(ls('tl_art')||'scene')==k?'✓ ':''}${n}</button>`).join('')}</div>`;
   if(S.tid&&S.trip){
-    h+=`<label>旅程資料</label><input id="tn2" value="${esc(S.trip.name)}" placeholder="旅程名稱"><input id="td2" value="${esc(S.trip.desc||'')}" placeholder="描述（選填）"><div class="row" style="gap:6px"><input id="ds" type="date" value="${esc(S.trip.start||'')}"><input id="de" type="date" value="${esc(S.trip.end||'')}"></div><label>預設記帳幣別</label><select id="tc2">${curOpts(S.trip.cur)}</select><div class="btns"><button data-a="saveTrip">儲存旅程資料</button><button class="g" data-a="cats">管理分類</button></div><div class="sub" style="margin-top:8px">照片用量：${mb(S.trip.photoBytes||0)} MB（這趟旅程上限 100 MB，照片都會壓縮到很小）</div>`;
+    h+=`<label>旅程資料</label><input id="tn2" value="${esc(S.trip.name)}" placeholder="旅程名稱"><input id="td2" value="${esc(S.trip.desc||'')}" placeholder="描述（選填）"><div class="row" style="gap:6px"><input id="ds" type="date" value="${esc(S.trip.start||'')}"><input id="de" type="date" value="${esc(S.trip.end||'')}"></div><label>預設記帳幣別</label><select id="tc2">${curOpts(S.trip.cur)}</select><div class="btns"><button data-a="saveTrip">儲存旅程資料</button><button class="g" data-a="cats">管理分類</button></div><button class="g" data-a="mmem" style="width:100%;margin-top:8px">旅伴管理（新增、改名、標記已離開）</button><div class="sub" style="margin-top:8px">照片用量：${mb(S.trip.photoBytes||0)} MB（這趟旅程上限 100 MB，照片都會壓縮到很小）</div>`;
     h+=`<label>匯率（換算成新台幣，預設只是大約值，請自行確認）</label>`+CURS.filter(c=>c!=BASE).map(c=>`<div class="row"><span><b>${c}</b> <small class="sub">${CN[c]||''}</small></span><input type="number" inputmode="decimal" step="any" class="rt" data-c="${c}" value="${rate(c).toFixed(4)}"></div>`).join('')+`<div class="btns"><button data-a="saveRates">儲存匯率</button></div>`;
     h+=`<label style="margin-top:18px">匯出備份</label><button class="g" data-a="expCsv" style="width:100%;margin-bottom:8px">記帳明細與結算（Excel／試算表 .csv）</button><button class="g" data-a="expPrint" style="width:100%;margin-bottom:8px">行程手冊（可列印、存成 PDF）</button><button class="g" data-a="expJson" style="width:100%">完整備份（.json）</button><label class="chk" style="margin-top:8px"><input type="checkbox" id="expph"><span class="sub">完整備份也包含照片（檔案會比較大）</span></label><div class="sub" style="margin:6px 4px 0">檔案會下載到手機的「下載」資料夾，可以再放到雲端硬碟或傳給自己。</div>`;
     h+=`<label style="margin-top:18px">退出或刪除</label><button class="g" data-a="leaveTrip" style="width:100%">退出這趟旅程（只從我的清單移除）</button><div class="sub" style="margin:4px 4px 12px">旅伴中途不一起了、或你不想再看到這趟，請按這個。旅程和資料都還在，其他人照常使用，之後用連結隨時能再加入。</div><button class="d" data-a="delTrip" style="width:100%">刪除整趟旅程（所有人都看不到）</button>`;
@@ -1234,7 +1247,7 @@ const act={
   expJson:expJson,
   expFoot:expFoot,
   mems:id=>{
-    const i=S.info[id],mem=i&&i!=='l'?(i.members||[]):[];
+    const i=S.info[id],mem=(i&&i!=='l'?(i.members||[]):[]).filter(m=>!m.left);
     sheet(`<h3>旅伴（${mem.length} 人）</h3><div>${mem.map(m=>`<span class="nm">${esc(m.name)}</span>`).join('')}</div><div class="btns"><button class="g" data-a="close">關閉</button></div>`);
   },
   phadd:()=>$('#phf').click(),
@@ -1261,7 +1274,7 @@ const act={
     if(d2<d1)return toast('抵達日期不能早於出發日期');
     for(const k of ['from','to']){if(S.fl[k].lat==null&&!S.fl[k].gurl){const a=airportFrom($(k=='from'?'#ffr':'#fto').value);if(a)useAirport(k,a,false)}}
     const w=[...S.bw];if(!w.length)return toast('至少選一位搭乘旅伴');
-    saveBk({type:'flight',dir:$('#fdir').value,no:$('#fno').value.trim(),from:$('#ffr').value.trim(),to:$('#fto').value.trim(),fLat:S.fl.from.lat,fLng:S.fl.from.lng,fG:S.fl.from.gurl||null,tLat:S.fl.to.lat,tLng:S.fl.to.lng,tG:S.fl.to.gurl||null,who:w.length==M().length?null:w,d1,t1:$('#ft1').value,d2,t2:$('#ft2').value,pnr:$('#fpn').value.trim(),note:$('#fnt').value.trim(),links:parseLinks($('#fln').value)});
+    saveBk({type:'flight',dir:$('#fdir').value,no:$('#fno').value.trim(),from:$('#ffr').value.trim(),to:$('#fto').value.trim(),fLat:S.fl.from.lat,fLng:S.fl.from.lng,fG:S.fl.from.gurl||null,tLat:S.fl.to.lat,tLng:S.fl.to.lng,tG:S.fl.to.gurl||null,who:whoVal(w),d1,t1:$('#ft1').value,d2,t2:$('#ft2').value,pnr:$('#fpn').value.trim(),note:$('#fnt').value.trim(),links:parseLinks($('#fln').value)});
   },
   saveHotel:()=>{
     const name=$('#sn').value.trim();if(!name)return toast('請輸入飯店名稱');
@@ -1271,7 +1284,7 @@ const act={
     const links=parseLinks($('#hln').value);let {lat,lng}=S.sf;
     if(lat==null)for(const l of links){const c=parseCoords(l.u);if(c){lat=c[0];lng=c[1];break}}
     const w=[...S.bw];if(!w.length)return toast('至少選一位入住旅伴');
-    saveBk({type:'hotel',who:w.length==M().length?null:w,name,addr:$('#sa').value.trim(),lat,lng,gurl:S.sf.gurl||null,d1,t1:$('#ht1').value,d2,t2:$('#ht2').value,pnr:$('#hpn').value.trim(),note:$('#hnt').value.trim(),links});
+    saveBk({type:'hotel',who:whoVal(w),name,addr:$('#sa').value.trim(),lat,lng,gurl:S.sf.gurl||null,d1,t1:$('#ht1').value,d2,t2:$('#ht2').value,pnr:$('#hpn').value.trim(),note:$('#hnt').value.trim(),links});
   },
   delBk:async()=>{
     if(!confirm('確定刪除這筆？'))return;
@@ -1355,6 +1368,25 @@ const act={
   dropId:async id=>{if(!confirm('從你的清單移除這趟？（資料不會被刪掉）'))return;await dropFromList(id);render()},
   restoreTrip:async()=>{try{await updateDoc(doc(db,'trips',S.tid),{deleted:false});toast('已復原')}catch(e){toast('復原失敗：'+(e.code||e.message))}},
   cats:openCats,
+  mmem:openMembers,
+  madd:()=>{mmSync();const n=($('#mnew').value||'').trim();if(!n)return toast('請輸入名字');S.mm.push({id:'m'+Date.now().toString(36),name:n});$('#mml').innerHTML=memRows();$('#mnew').value=''},
+  mleft:i=>{
+    mmSync();const m=S.mm[+i];if(!m)return;
+    if(!m.left&&m.id==S.me&&!confirm('這是你自己，確定要把自己標記為已離開？'))return;
+    m.left=!m.left;if(!m.left)delete m.left;$('#mml').innerHTML=memRows();
+  },
+  mdel:i=>{
+    mmSync();const m=S.mm[+i];if(!m)return;
+    if(memRef(m.id))return toast('這位旅伴已經有帳目或機票飯店，不能刪除，請改用「標記已離開」');
+    if(m.id==S.me)return toast('不能刪除你自己');
+    S.mm.splice(+i,1);$('#mml').innerHTML=memRows();
+  },
+  msave:async()=>{
+    mmSync();
+    if(!S.mm.some(m=>!m.left))return toast('至少要留一位旅伴');
+    try{await updateDoc(doc(db,'trips',S.tid),{members:S.mm});toast('已儲存旅伴');closeSheet2()}
+    catch(e){toast('儲存失敗：'+(e.code||e.message))}
+  },
   close2:closeSheet2,
   cadd:()=>{catSync();const n=$('#cnew').value.trim();if(!n)return toast('請輸入分類名稱');S.ct.push({id:'c'+Date.now().toString(36),name:n,subs:[]});$('#ctl').innerHTML=catRows();$('#cnew').value=''},
   cdel:i=>{catSync();S.ct.splice(+i,1);$('#ctl').innerHTML=catRows()},
