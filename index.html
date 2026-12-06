@@ -131,11 +131,12 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <div id="sheet"><div id="sbody"></div></div>
 <div id="sheet2"><div id="sbody2"></div></div>
 <div id="toast"></div>
+<input type="file" id="backup-files" accept=".json,application/json" multiple hidden>
 <input type="file" id="phf" accept="image/*" multiple hidden>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,collection,onSnapshot,query,orderBy,serverTimestamp,arrayUnion,getDocs,getDocsFromServer,where,increment,runTransaction,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,Timestamp,doc,getDoc,getDocFromServer,setDoc,addDoc,updateDoc,deleteDoc,collection,onSnapshot,query,orderBy,serverTimestamp,arrayUnion,getDocs,getDocsFromServer,where,increment,runTransaction,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const app=initializeApp({
   apiKey:"AIzaSyDuy_r37AhVRdNtbwjtIIROgaukOgpW5-Y",
@@ -431,6 +432,7 @@ function footView(){
   :`<div class="card sub">這個條件下沒有足跡。</div>`;
   const mine=man.length?`<div class="card"><b>自己新增的足跡</b>${man.map(p=>`<div class="row" style="margin:6px 0 0"><div>${flag(p.cc)} ${esc(p.n)}${p.d?' · '+esc(p.d):''}${p.note?`<div class="sub">${esc(p.note)}</div>`:''}</div><button class="d" style="flex:none;padding:3px 12px;font-size:14px" data-a="fdel" data-v="${p.id}">刪除</button></div>`).join('')}</div>`:'';
   return `${ach}${m.years.length>1?`<div class="chips">${chip('all','全部')}${m.years.map(y=>chip(y,y)).join('')}</div>`:''}${body}${mine}
+  <button class="g" style="width:100%;margin-top:8px" data-a="footJournal">年度足跡手帳</button>
   <div class="row" style="margin:6px 4px 0"><span class="sub" style="font-size:14px">打開旅程時會自動更新；${S.user?'登入中，換手機也看得到。':'登入後換手機也看得到。'}${S.fskip?' 有 '+S.fskip+' 趟沒選過「我是誰」，沒算進來。':''}</span><button class="g" style="flex:none;padding:6px 14px;font-size:15px" data-a="frefresh">更新全部</button></div><button class="fab" data-a="fadd">＋ 新增足跡</button>`;
 }
 const CITIES=[['台北','臺北','tw','臺灣',25.04,121.56],['新北','','tw','臺灣',25.01,121.46],['基隆','','tw','臺灣',25.13,121.74],['桃園','','tw','臺灣',24.99,121.30],['新竹','','tw','臺灣',24.81,120.97],['苗栗','','tw','臺灣',24.56,120.82],['台中','臺中','tw','臺灣',24.15,120.67],['彰化','','tw','臺灣',24.07,120.54],['南投','','tw','臺灣',23.91,120.69],['日月潭','南投','tw','臺灣',23.86,120.92],['嘉義','','tw','臺灣',23.48,120.45],['阿里山','嘉義','tw','臺灣',23.51,120.80],['台南','臺南','tw','臺灣',22.99,120.21],['高雄','','tw','臺灣',22.63,120.30],['屏東','','tw','臺灣',22.67,120.49],['墾丁','恆春','tw','臺灣',21.95,120.80],['宜蘭','','tw','臺灣',24.76,121.75],['花蓮','','tw','臺灣',23.98,121.60],['台東','臺東','tw','臺灣',22.76,121.14],['澎湖','','tw','臺灣',23.57,119.57],['金門','','tw','臺灣',24.45,118.38],['馬祖','連江','tw','臺灣',26.16,119.95],['東京','','jp','日本',35.68,139.69],['橫濱','','jp','日本',35.44,139.64],['箱根','','jp','日本',35.23,139.11],['熱海','','jp','日本',35.10,139.07],['日光','','jp','日本',36.75,139.60],['輕井澤','','jp','日本',36.35,138.63],['河口湖','富士山','jp','日本',35.50,138.77],['靜岡','','jp','日本',34.98,138.38],['名古屋','','jp','日本',35.18,136.91],['高山','飛驒高山','jp','日本',36.14,137.25],['白川鄉','','jp','日本',36.26,136.91],['金澤','','jp','日本',36.56,136.66],['新潟','','jp','日本',37.90,139.02],['大阪','','jp','日本',34.69,135.50],['京都','','jp','日本',35.01,135.77],['奈良','','jp','日本',34.69,135.80],['神戶','','jp','日本',34.69,135.20],['和歌山','','jp','日本',34.23,135.17],['廣島','','jp','日本',34.39,132.46],['岡山','','jp','日本',34.66,133.92],['高松','','jp','日本',34.34,134.05],['松山','','jp','日本',33.84,132.77],['福岡','','jp','日本',33.59,130.40],['長崎','','jp','日本',32.75,129.88],['熊本','','jp','日本',32.80,130.71],['別府','','jp','日本',33.28,131.49],['由布院','湯布院','jp','日本',33.27,131.36],['鹿兒島','','jp','日本',31.60,130.56],['沖繩','那霸','jp','日本',26.21,127.68],['石垣島','石垣','jp','日本',24.34,124.16],['宮古島','宮古','jp','日本',24.80,125.28],['仙台','','jp','日本',38.27,140.87],['青森','','jp','日本',40.82,140.74],['札幌','','jp','日本',43.06,141.35],['小樽','','jp','日本',43.19,140.99],['函館','','jp','日本',41.77,140.73],['旭川','','jp','日本',43.77,142.36],['首爾','','kr','南韓',37.57,126.98],['仁川','','kr','南韓',37.46,126.71],['釜山','','kr','南韓',35.18,129.08],['大邱','','kr','南韓',35.87,128.60],['慶州','','kr','南韓',35.85,129.22],['江陵','','kr','南韓',37.75,128.88],['全州','','kr','南韓',35.82,127.15],['濟州','濟州島','kr','南韓',33.50,126.53],['香港','','hk','香港',22.32,114.17],['澳門','','mo','澳門',22.20,113.55],['北京','','cn','中國',39.90,116.41],['上海','','cn','中國',31.23,121.47],['蘇州','','cn','中國',31.30,120.58],['杭州','','cn','中國',30.27,120.15],['南京','','cn','中國',32.06,118.80],['廈門','','cn','中國',24.48,118.09],['廣州','','cn','中國',23.13,113.26],['深圳','','cn','中國',22.54,114.06],['成都','','cn','中國',30.57,104.07],['重慶','','cn','中國',29.56,106.55],['西安','','cn','中國',34.34,108.94],['桂林','','cn','中國',25.27,110.29],['昆明','','cn','中國',25.04,102.71],['麗江','','cn','中國',26.87,100.23],['青島','','cn','中國',36.07,120.38],['哈爾濱','','cn','中國',45.80,126.53],['曼谷','','th','泰國',13.76,100.50],['清邁','','th','泰國',18.79,98.98],['普吉','普吉島','th','泰國',7.88,98.39],['芭達雅','','th','泰國',12.93,100.88],['新加坡','','sg','新加坡',1.35,103.82],['吉隆坡','','my','馬來西亞',3.14,101.69],['檳城','','my','馬來西亞',5.41,100.33],['亞庇','沙巴','my','馬來西亞',5.98,116.07],['胡志明市','西貢','vn','越南',10.82,106.63],['河內','','vn','越南',21.03,105.85],['峴港','','vn','越南',16.05,108.20],['會安','','vn','越南',15.88,108.34],['馬尼拉','','ph','菲律賓',14.60,120.98],['宿霧','','ph','菲律賓',10.32,123.89],['長灘島','','ph','菲律賓',11.97,121.92],['峇里島','巴里島','id','印尼',-8.41,115.19],['雅加達','','id','印尼',-6.21,106.85],['金邊','','kh','柬埔寨',11.56,104.93],['暹粒','吳哥窟','kh','柬埔寨',13.36,103.86],['永珍','','la','寮國',17.97,102.60],['龍坡邦','','la','寮國',19.89,102.13],['仰光','','mm','緬甸',16.84,96.17],['馬爾地夫','馬累','mv','馬爾地夫',4.18,73.51],['德里','','in','印度',28.61,77.21],['杜拜','','ae','阿拉伯聯合大公國',25.20,55.27],['伊斯坦堡','','tr','土耳其',41.01,28.98],['雪梨','','au','澳洲',-33.87,151.21],['墨爾本','','au','澳洲',-37.81,144.96],['布里斯本','','au','澳洲',-27.47,153.03],['奧克蘭','','nz','紐西蘭',-36.85,174.76],['皇后鎮','','nz','紐西蘭',-45.03,168.66],['倫敦','','gb','英國',51.51,-0.13],['巴黎','','fr','法國',48.86,2.35],['羅馬','','it','義大利',41.90,12.50],['米蘭','','it','義大利',45.46,9.19],['威尼斯','','it','義大利',45.44,12.32],['佛羅倫斯','翡冷翠','it','義大利',43.77,11.26],['巴塞隆納','','es','西班牙',41.39,2.17],['馬德里','','es','西班牙',40.42,-3.70],['里斯本','','pt','葡萄牙',38.72,-9.14],['阿姆斯特丹','','nl','荷蘭',52.37,4.90],['柏林','','de','德國',52.52,13.40],['慕尼黑','','de','德國',48.14,11.58],['法蘭克福','','de','德國',50.11,8.68],['維也納','','at','奧地利',48.21,16.37],['布拉格','','cz','捷克',50.08,14.44],['布達佩斯','','hu','匈牙利',47.50,19.04],['蘇黎世','','ch','瑞士',47.38,8.54],['琉森','','ch','瑞士',47.05,8.31],['因特拉肯','','ch','瑞士',46.69,7.86],['雅典','','gr','希臘',37.98,23.73],['哥本哈根','','dk','丹麥',55.68,12.57],['斯德哥爾摩','','se','瑞典',59.33,18.07],['奧斯陸','','no','挪威',59.91,10.75],['赫爾辛基','','fi','芬蘭',60.17,24.94],['雷克雅維克','','is','冰島',64.15,-21.94],['洛杉磯','','us','美國',34.05,-118.24],['舊金山','','us','美國',37.77,-122.42],['拉斯維加斯','','us','美國',36.17,-115.14],['西雅圖','','us','美國',47.61,-122.33],['芝加哥','','us','美國',41.88,-87.63],['紐約','','us','美國',40.71,-74.01],['檀香山','夏威夷','us','美國',21.31,-157.86],['關島','','gu','關島',13.44,144.79],['溫哥華','','ca','加拿大',49.28,-123.12],['多倫多','','ca','加拿大',43.65,-79.38]];
@@ -830,6 +832,11 @@ async function phPurge(ref,field,val){
     if(b)await updateDoc(doc(db,'trips',S.tid),{photoBytes:increment(-b)});
   }catch(e){}
 }
+$('#backup-files').addEventListener('change',ev=>{
+  const field=ev.target,files=[...field.files];
+  field.value='';
+  previewRestore(files,field);
+});
 $('#phf').addEventListener('change',async ev=>{
   const files=[...ev.target.files];ev.target.value='';
   if(!S.ph)return;
@@ -870,10 +877,10 @@ function expCsv(){
   dl(safeName(S.trip.name)+'-記帳明細.csv',csvText(rows));
   toast('已下載，在手機的「下載」資料夾');
 }
-function expPrint(){
+function tripJournalHtml(){
   const t=S.trip,days=tripDays(),H=[];
   const th=(a)=>`<tr>${a.map(x=>`<th>${x}</th>`).join('')}</tr>`,td=(a)=>`<tr>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`;
-  H.push(`<h1>${esc(t.name)}</h1><p>${esc(fmtRange(t.start,t.end))}${t.desc?' ・ '+esc(t.desc):''}</p><p>旅伴：${esc(M().map(m=>m.name+(m.left?'（已離開）':'')).join('、'))}</p>`);
+  H.push(`<header class="journal-cover"><p class="eyebrow">旅行手帳</p><h1>${esc(t.name)}</h1><p>${esc(fmtRange(t.start,t.end))}${t.desc?' ・ '+esc(t.desc):''}</p><p>旅伴：${esc(M().map(m=>m.name+(m.left?'（已離開）':'')).join('、'))}</p></header>`);
   const fl=flightsAll().sort((a,b)=>((a.d1||'')+(a.t1||'')).localeCompare((b.d1||'')+(b.t1||'')));
   if(fl.length)H.push(`<h2>機票</h2><table>${th(['類型','航班','路線','出發','抵達','代號','搭乘'])}${fl.map(b=>td([esc(b.dir||''),esc(b.no||''),esc((b.from||'?')+' → '+(b.to||'?')),esc(fmtT(b.d1,b.t1)),esc(fmtT(b.d2,b.t2)),esc(b.pnr||''),esc(whoText(b))])).join('')}</table>`);
   const ho=hotelsAll().sort((a,b)=>(a.d1||'').localeCompare(b.d1||''));
@@ -894,13 +901,35 @@ function expPrint(){
       });
     }
     it.sort((x,y)=>x.k.localeCompare(y.k));
-    H.push(`<h3>${d?'D'+(i+1)+' '+esc(dayLabel(d)):'未排日期'}</h3>${it.length?`<table>${it.map(x=>td(x.h)).join('')}</table>`:'<p class="mut">沒有安排</p>'}`);
+    H.push(`<section class="journal-day"><h3>${d?`<span class="day-tab">D${i+1}</span> ${esc(dayLabel(d))}`:'未排日期'}</h3>${it.length?`<ol class="timeline">${it.map(({h:[time,detail]})=>`<li><span class="time">${time}</span><div>${detail}</div></li>`).join('')}</ol>`:'<p class="mut">沒有安排</p>'}</section>`);
   });
   const gs=calcOrig();
   if(gs.length)H.push(`<h2>結算</h2><table>${th(['幣別','誰付','付給誰','金額','折合新台幣','已支付'])}${gs.map(({c,tr})=>tr.map(x=>td([esc(c),esc(nm(x[0])),esc(nm(x[1])),num(x[2]),num(x[2]*rate(c)),S.trip.paid?.[pk(c,x)]?'是':'否'])).join('')).join('')}</table>`);
   const sl=S.slists.filter(l=>l.items&&l.items.length);
   if(sl.length)H.push(`<h2>共用清單</h2>${sl.map(l=>`<h3>${esc(l.name)}</h3><ul>${l.items.map(i=>`<li>${i.d?'☑':'☐'} ${esc(i.t)}${i.n?'（'+esc(i.n)+'）':''}</li>`).join('')}</ul>`).join('')}`);
-  const html=`<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t.name)} 行程手冊</title><style>body{font:15px/1.6 system-ui,"Noto Sans TC",sans-serif;margin:16px;color:#222}h1{margin:0 0 4px}h2{margin:22px 0 6px;border-bottom:2px solid #ccc}h3{margin:14px 0 4px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:4px 8px;text-align:left;vertical-align:top;font-size:14px}th{background:#eee}.mut{color:#888}button{font:inherit;padding:8px 18px;border-radius:99px;border:1px solid #999;background:#fff;margin:6px 0}@media print{button{display:none}}</style></head><body><button onclick="window.print()">列印／存成 PDF</button>${H.join('')}</body></html>`;
+  return `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t.name)} 旅行手帳</title><style>@page{size:A4;margin:14mm}
+:root{--ink:#493e35;--sub:#64574c;--paper:#fcf8ef;--line:#d7c5b2;--sage:#dbe6dc;--blue:#e5edf2}
+*{box-sizing:border-box}
+body{font:15px/1.55 system-ui,"Noto Sans TC",sans-serif;color:var(--ink);background:#eee5d9;margin:0;padding:16px;overflow-wrap:anywhere}
+main{max-width:780px;margin:auto;background:var(--paper);padding:clamp(14px,4vw,32px);border:1px solid var(--line);border-radius:16px}
+.journal-cover{padding:24px 18px;border-block:4px solid #997f66;background:#f4e8d7;margin-bottom:20px;break-inside:avoid}
+.eyebrow{font-weight:700;letter-spacing:.18em;margin:0 0 4px}
+h1{font-size:clamp(25px,5vw,38px);line-height:1.2;margin:0 0 10px}
+p{margin:5px 0}h2{font-size:20px;margin:24px 0 8px;padding:5px 9px;border-left:4px solid #708c78;background:var(--sage)}
+h3{font-size:16px;margin:14px 0 5px}h2,h3{break-after:avoid}
+.day-tab{display:inline-block;border:1px solid #8da0ab;background:var(--blue);border-radius:5px;padding:2px 8px;margin-right:4px}
+.timeline{list-style:none;margin:0;padding:0}
+.timeline li{display:grid;grid-template-columns:3.5em minmax(0,1fr);gap:10px;border-bottom:1px dashed var(--line);padding:7px 4px;break-inside:avoid}
+.time{font-variant-numeric:tabular-nums;font-weight:700;color:var(--sub)}
+table{border-collapse:collapse;width:100%;font-size:.86em}tr{break-inside:avoid}
+th,td{border-bottom:1px solid var(--line);padding:5px;text-align:left;vertical-align:top}
+th{background:#efe4d6}.mut{color:var(--sub)}
+button{display:block;font:inherit;padding:8px 18px;border-radius:99px;border:1px solid #997f66;background:#fff;margin:0 auto 12px}
+@media print{body,main{background:#fff;margin:0;padding:0}main{border:0;max-width:none}button{display:none}.journal-cover,h2,th,.day-tab{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style></head><body><button onclick="window.print()">列印／存成 PDF</button><main>${H.join('')}</main></body></html>`;
+}
+function expPrint(){openPrintPage(tripJournalHtml())}
+function openPrintPage(html){
   const u=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
   const w=window.open(u,'_blank');if(!w)toast('瀏覽器擋住了新視窗，請允許彈出視窗再試一次');
   setTimeout(()=>URL.revokeObjectURL(u),60000);
@@ -922,6 +951,350 @@ async function expJson(){
   dl(safeName(S.trip.name)+'-完整備份'+(withPh?'（含照片）':'')+'.json',JSON.stringify(out),'application/json');
   toast('已下載，在手機的「下載」資料夾');
 }
+const backupGroups={expenses:'expenses',stops:'stops',bookings:'bookings',sharedLists:'lists'};
+const backupList=(value)=>Array.isArray(value)?value:[];
+const backupObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const backupId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(id)&&!['__proto__','constructor','prototype'].includes(id);
+const readBackupDocs=async ref=>(await getDocsFromServer(ref)).docs.map(d=>({...d.data(),id:d.id}));
+function readLocalBackupList(id){
+  try{return JSON.parse(ls('tl_pl_'+id)||'null')}catch(e){return null}
+}
+async function snapshotTrip(id,uid,withPhotos){
+  const ref=doc(db,'trips',id), privateRef=uid?doc(db,'users',uid,'plists',id):null;
+  const [trip,personal,...groups]=await Promise.all([
+    getDocFromServer(ref),privateRef?getDocFromServer(privateRef):null,
+    ...Object.values(backupGroups).map(group=>readBackupDocs(collection(ref,group)))
+  ]);
+  if(!trip.exists())throw new Error('有旅程已無法讀取');
+  const out={app:'travel-ledger',version:1,trip:{...trip.data(),id},me:ls('tl_me_'+id),
+    privateLists:personal?.data()?.lists??readLocalBackupList(id)??DEFLISTS()};
+  Object.keys(backupGroups).forEach((key,i)=>{out[key]=groups[i]});
+  if(withPhotos){
+    const photos=[];
+    for(const [key,group] of Object.entries(backupGroups)){
+      for(const row of out[key]){
+        const found=await readBackupDocs(collection(ref,group,row.id,'files'));
+        photos.push(...found.map(photo=>({...photo,parent:group+'/'+row.id})));
+      }
+    }
+    if(privateRef){
+      const found=await readBackupDocs(collection(privateRef,'files'));
+      photos.push(...found.map(photo=>({...photo,parent:'privateLists'})));
+    }
+    out.photos=photos;
+  }
+  return out;
+}
+async function exportAllTrips(){
+  if(S.backupOperation)return;
+  const ids=allTrips(),uid=S.user?.uid,withPhotos=!!$('#backup-photos')?.checked;
+  if(!ids.length&&!Object.keys(footCache()).length)return toast('目前沒有旅程或足跡可備份');
+  S.backupOperation=true;
+  try{
+    const trips=[];
+    for(const [i,trip] of ids.entries()){
+      toast('整理備份 '+(i+1)+'／'+ids.length);
+      trips.push(await snapshotTrip(trip.id,uid,withPhotos));
+    }
+    let footprints=footCache();
+    if(uid){
+      const cloud=(await getDocFromServer(doc(db,'users',uid,'meta','foot'))).data()?.trips||{};
+      footprints={...cloud,...footprints};
+      for(const [id,value] of Object.entries(cloud)){
+        if((value.t||0)>(footprints[id]?.t||0))footprints[id]=value;
+      }
+    }
+    const archive={app:'travel-ledger-archive',version:1,exportedAt:new Date().toISOString(),trips,footprints};
+    dl('旅遊記帳-全部備份-'+ymd(new Date())+'.json',JSON.stringify(archive),'application/json');
+    toast('已下載 '+trips.length+' 趟旅程的備份');
+  }catch(e){toast('備份未完成：'+(e.code||e.message))}
+  finally{S.backupOperation=false}
+}
+function backupValue(value,key=''){
+  if(Array.isArray(value))return value.map(item=>backupValue(item));
+  if(typeof value==='string'){
+    if(['u','gurl','url','fGurl','tGurl','fG','tG'].includes(key)&&value&&!/^https?:\/\//i.test(value))return '';
+    return value;
+  }
+  if(!backupObject(value))return value;
+  if(Number.isInteger(value.seconds)&&Number.isInteger(value.nanoseconds)&&Object.keys(value).every(k=>k==='seconds'||k==='nanoseconds'||k==='type')){
+    return new Timestamp(value.seconds,value.nanoseconds);
+  }
+  return Object.fromEntries(Object.entries(value).filter(([k])=>!['__proto__','constructor','prototype'].includes(k))
+    .map(([k,v])=>[k,backupValue(v,k)]));
+}
+function validateBackupTrip(entry){
+  if(entry?.app!=='travel-ledger'||entry.version!==1||!backupObject(entry.trip)
+      ||typeof entry.trip.name!=='string'||!entry.trip.name.trim()||!Array.isArray(entry.trip.members)
+      ||!entry.trip.members.length||entry.trip.members.some(m=>!backupId(m?.id)||typeof m.name!=='string')){
+    throw new Error('旅程備份格式不正確');
+  }
+  const validDate=d=>!d||typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d));
+  if(!validDate(entry.trip.start)||!validDate(entry.trip.end))throw new Error('旅程日期格式不正確');
+  const currency=code=>typeof code==='string'&&/^[A-Z]{3}$/.test(code);
+  if(!currency(entry.trip.cur)||backupList(entry.expenses).some(e=>e?.cur&&!currency(e.cur)))throw new Error('幣別格式不正確');
+  const cats=entry.trip.cats;
+  if(cats!=null&&(!Array.isArray(cats)||cats.some(c=>!backupId(c?.id)||backupList(c.subs).some(sub=>!backupId(sub?.id)))))throw new Error('分類格式不正確');
+  for(const key of [...Object.keys(backupGroups),'privateLists','photos']){
+    if(entry[key]===undefined)continue;
+    if(!Array.isArray(entry[key])||entry[key].some(row=>!backupObject(row)||!backupId(row.id))
+        ||new Set(entry[key].map(row=>key==='photos'?row.parent+'/'+row.id:row.id)).size!==entry[key].length){
+      throw new Error('備份裡的'+key+'資料格式不正確');
+    }
+  }
+  for(const list of [...backupList(entry.sharedLists),...backupList(entry.privateLists)]){
+    if(!Array.isArray(list.items)||list.items.some(item=>!backupId(item?.id)||typeof item.t!=='string'))throw new Error('清單格式不正確');
+  }
+  if(backupList(entry.expenses).some(e=>!backupObject(e.payers)||!Number.isFinite(e.amount)||(e.status==='done'&&(!backupObject(e.split)||!backupObject(e.split.w)))))throw new Error('帳目格式不正確');
+  return entry;
+}
+function readArchive(value){
+  if(value?.app==='travel-ledger-archive'&&value.version===1&&Array.isArray(value.trips)){
+    const footprints=backupObject(value.footprints)?value.footprints:{};
+    return {trips:value.trips.map(validateBackupTrip),footprints};
+  }
+  return {trips:[validateBackupTrip(value)],footprints:{}};
+}
+async function previewRestore(files,button){
+  if(S.backupOperation||!files.length)return;
+  S.backupOperation=true;
+  button.disabled=true;
+  const trips=[],footprints=[],errors=[];
+  try{
+    for(const file of files){
+      try{
+        const archive=readArchive(JSON.parse((await file.text()).replace(/^\ufeff/,'')));
+        trips.push(...archive.trips.map(entry=>({entry})));
+        if(Object.keys(archive.footprints).length)footprints.push({data:archive.footprints,entries:archive.trips});
+      }catch(e){errors.push(file.name+'（'+e.message+'）')}
+    }
+    if(!trips.length&&!footprints.length)throw new Error(errors.join('、')||'找不到可還原的資料');
+    S.restorePreview={trips,footprints,errors};
+    showRestorePreview();
+  }catch(e){toast(e.message)}
+  finally{button.disabled=false;S.backupOperation=false}
+}
+function showRestorePreview(){
+  const {trips,footprints,errors}=S.restorePreview;
+  sheet2(`<h3>還原備份</h3><p class="sub">勾選要還原的旅程。每一趟會建立新的旅程和分享連結。</p>
+    ${errors.length?`<p class="sub">略過 ${esc(errors.join('、'))}</p>`:''}
+    ${trips.map(({entry,done},i)=>`<label class="chk"><input class="restore-trip" type="checkbox" value="${i}" ${done?'disabled':'checked'}><span><b>${esc(entry.trip.name)}</b><br><small>${done?'已還原':esc([fmtRange(entry.trip.start,entry.trip.end),backupList(entry.expenses).length+' 筆帳目',backupList(entry.photos).length+' 張照片'].filter(Boolean).join(' · '))}</small></span></label>`).join('')}
+    ${footprints.length?'<label class="chk"><input id="restore-foot" type="checkbox" checked>一起還原備份內的足跡</label>':''}
+    <p id="restore-status" class="sub" role="status"></p>
+    <div class="btns"><button class="g" data-a="close2">關閉</button><button data-a="restoreSelected">還原選取項目</button></div>`);
+}
+function prepareRestoredTrip(entry,uid){
+  const trip=backupValue(entry.trip);
+  delete trip.id;
+  delete trip.deleted;
+  delete trip.expenseRevision;
+  trip.name+='（還原）';
+  trip.photoBytes=0;
+  const groups=Object.fromEntries(Object.entries(backupGroups).map(([key,group])=>[group,
+    backupList(entry[key]).map(({id,...data})=>({id,data:backupValue(data)}))]));
+  const privateLists=backupValue(backupList(entry.privateLists));
+  Object.values(groups).flat().forEach(row=>{
+    if(Array.isArray(row.data.items))row.data.items.forEach(item=>{item.pc=0});
+    else row.data.pc=0;
+  });
+  privateLists.forEach(list=>list.items.forEach(item=>{item.pc=0}));
+  const photos=backupList(entry.photos).map(({parent,id,...raw})=>{
+    const photo=backupValue(raw);
+    if(typeof parent!=='string'||typeof photo.data!=='string'||photo.data.length>800000
+      ||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/i.test(photo.data)){
+      throw new Error('照片格式不正確');
+    }
+    if(parent==='privateLists'&&!uid)throw new Error('請先登入，再還原個人清單照片');
+    const [group,rowId,...tail]=parent.split('/');
+    const row=Object.hasOwn(groups,group)?groups[group].find(r=>r.id===rowId):null;
+    const target=parent==='privateLists'
+      ?privateLists.find(list=>list.id===photo.list)?.items.find(item=>item.id===photo.item)
+      :group==='lists'?row?.data.items.find(item=>item.id===photo.item):row?.data;
+    if(tail.length||(parent!=='privateLists'&&!rowId)||!target)throw new Error('照片找不到原本的資料項目');
+    photo.n=photo.data.length;
+    target.pc=(target.pc||0)+1;
+    trip.photoBytes+=photo.n;
+    return {parent,id,photo};
+  });
+  if(trip.photoBytes>PHCAP)throw new Error('這趟旅程的照片超過容量上限');
+  return {trip,groups,privateLists,photos};
+}
+async function restoreTripCopy(entry,uid){
+  const {trip,groups,privateLists,photos}=prepareRestoredTrip(entry,uid);
+  const root=doc(collection(db,'trips')),personal=uid?doc(db,'users',uid,'plists',root.id):null;
+  const writes=[];
+  for(const [group,rows] of Object.entries(groups)){
+    for(const {id,data} of rows)writes.push({ref:doc(root,group,id),data});
+  }
+  if(personal)writes.push({ref:personal,data:{lists:privateLists}});
+  for(const {parent,id,photo} of photos){
+    const parentRef=parent==='privateLists'?personal:doc(root,...parent.split('/'));
+    writes.push({ref:doc(parentRef,'files',id),data:photo});
+  }
+  const chunks=[];
+  let chunk=[],size=0;
+  for(const write of writes){
+    const bytes=new Blob([JSON.stringify(write.data)]).size;
+    if(chunk.length&&(size+bytes>3500000||chunk.length>=200)){chunks.push(chunk);chunk=[];size=0}
+    chunk.push(write);size+=bytes;
+  }
+  if(chunk.length)chunks.push(chunk);
+  const committed=[];
+  try{
+    await setDoc(root,{...trip,deleted:true});
+    committed.push(root);
+    for(const part of chunks){
+      const batch=writeBatch(db);
+      for(const {ref,data} of part)batch.set(ref,data);
+      await batch.commit();
+      committed.push(...part.map(({ref})=>ref));
+    }
+    const publish=writeBatch(db);
+    publish.update(root,{deleted:false});
+    if(uid)publish.set(doc(db,'users',uid),{trips:arrayUnion({id:root.id,name:trip.name})},{merge:true});
+    await publish.commit();
+  }catch(e){
+    let cleanupFailed=false;
+    for(const ref of committed.reverse()){
+      if(ref===root&&cleanupFailed)continue;
+      try{await deleteDoc(ref)}catch(err){cleanupFailed=true}
+    }
+    if(cleanupFailed)throw new Error('部分暫存資料無法清理，原旅程未變更（'+(e.code||e.message)+'）');
+    throw e;
+  }
+  if(!personal&&privateLists.length)ls('tl_pl_'+root.id,JSON.stringify(privateLists));
+  if(trip.members.some(m=>m.id===entry.me))ls('tl_me_'+root.id,entry.me);
+  if(!S.local.some(t=>t.id===root.id)){
+    S.local.push({id:root.id,name:trip.name});ls('tl_trips',JSON.stringify(S.local));
+  }
+  return root.id;
+}
+function validFootprint(p){
+  return backupObject(p)&&typeof p.n==='string'&&Number.isFinite(p.la)&&Math.abs(p.la)<=90&&Number.isFinite(p.lo)&&Math.abs(p.lo)<=180;
+}
+function mergeRestoredFootprints(current,packs,copies){
+  const merged={...current};
+  const key=p=>JSON.stringify([p.n,p.la,p.lo,p.d??null,p.note??null]);
+  for(const {data,entries} of packs){
+    for(const [source,value] of Object.entries(data)){
+      const points=backupList(value?.p).filter(validFootprint);
+      if(!points.length||!backupId(source))continue;
+      if(source==='manual'){
+        const previous=merged.manual||{n:'以前去過的地方',s:null,p:[]};
+        const seen=new Set(previous.p.map(key));
+        const additions=[];
+        for(const point of points){
+          if(seen.has(key(point)))continue;
+          seen.add(key(point));additions.push({...point,id:'f'+crypto.randomUUID()});
+        }
+        if(additions.length)merged.manual={...previous,p:[...previous.p,...additions],t:Date.now()};
+      }else{
+        const entry=entries.find(item=>item.trip.id===source);
+        const copy=entry&&copies.get(entry);
+        if(entry&&!copy)continue;
+        const target=copy||source;
+        if(!merged[target])merged[target]={n:copy?entry.trip.name+'（還原）':String(value.n||''),s:typeof value.s==='string'?value.s:null,p:points,t:Date.now()};
+      }
+    }
+  }
+  return merged;
+}
+async function restoreSelected(button){
+  if(S.backupOperation||!S.restorePreview)return;
+  const preview=S.restorePreview,uid=S.user?.uid,includeFoot=!!$('#restore-foot')?.checked;
+  const chosen=[...document.querySelectorAll('.restore-trip:checked')].map(el=>preview.trips[+el.value]);
+  if(!chosen.length&&!includeFoot)return toast('請先選擇要還原的旅程或足跡');
+  S.backupOperation=true;
+  button.disabled=true;
+  const failures=[];
+  try{
+    for(const [i,row] of chosen.entries()){
+      const status=$('#restore-status');
+      if(status)status.textContent='正在還原 '+(i+1)+'／'+chosen.length+'：'+row.entry.trip.name;
+      try{row.done=await restoreTripCopy(row.entry,uid)}
+      catch(e){failures.push(row.entry.trip.name+'：'+(e.code||e.message))}
+    }
+    if(includeFoot){
+      const copies=new Map(preview.trips.filter(row=>row.done).map(row=>[row.entry,row.done]));
+      const merged=mergeRestoredFootprints(footCache(),preview.footprints,copies);
+      try{
+        let saved=merged;
+        if(uid){
+          const ref=doc(db,'users',uid,'meta','foot');
+          saved=await runTransaction(db,async tx=>{
+            const cloud=(await tx.get(ref)).data()?.trips||{};
+            const newer={...cloud,...footCache()};
+            for(const [id,value] of Object.entries(cloud)){
+              if((value.t||0)>(newer[id]?.t||0))newer[id]=value;
+            }
+            const next=mergeRestoredFootprints(newer,preview.footprints,copies);
+            tx.set(ref,{trips:next});
+            return next;
+          });
+        }
+        ls('tl_foot',JSON.stringify(saved));
+      }catch(e){failures.push('足跡：'+(e.code||e.message))}
+    }
+    render();
+    if($('#restore-status')){
+      showRestorePreview();
+      $('#restore-status').textContent=(chosen.filter(x=>x.done).length+' 趟旅程已還原')+(failures.length?'。未完成：'+failures.join('；'):'。');
+    }
+    toast(failures.length?'部分項目未還原，請查看結果':'還原完成');
+  }finally{button.disabled=false;S.backupOperation=false}
+}
+function footprintJournalPlaces(cache){
+  const records=[];
+  const seen=new Set();
+  for(const [id,group] of Object.entries(cache)){
+    for(const place of backupList(group.p).filter(validFootprint)){
+      const date=String(place.d||group.s||'');
+      const year=/^\d{4}(?:-|$)/.test(date)?date.slice(0,4):'undated';
+      const key=JSON.stringify([place.n,place.la,place.lo,date,place.note||'']);
+      if(seen.has(key))continue;
+      seen.add(key);
+      records.push({...place,date,year,trip:id==='manual'?'':group.n});
+    }
+  }
+  return records.sort((a,b)=>a.date.localeCompare(b.date)||a.n.localeCompare(b.n,'zh-Hant'));
+}
+function openFootJournal(){
+  const records=footprintJournalPlaces(footCache());
+  if(!records.length)return toast('先新增足跡，就能製作手帳');
+  const years=[...new Set(records.map(place=>place.year))].sort().reverse();
+  sheet2(`<h3>年度足跡手帳</h3><label for="foot-journal-year">年份</label><select id="foot-journal-year">
+    ${years.map(year=>`<option value="${year}" ${year===S.fy?'selected':''}>${year==='undated'?'未填年份':year+' 年'}</option>`).join('')}</select>
+    <div class="btns"><button class="g" data-a="close2">關閉</button><button data-a="printFootJournal">開啟列印版</button></div>`);
+}
+function footJournalHtml(year,entries){
+  const title=year==='undated'?'未填年份的足跡':year+' 年足跡手帳';
+  const single=entries.length===1;
+  const heading=single?entries[0].n:title;
+  const cards=entries.map(p=>`<article><div class="foot-meta">${esc([p.cn,p.date].filter(Boolean).join(' · '))}</div>
+    ${single?'':`<h2>${esc(p.n)}</h2>`}${p.trip?`<p>${esc(p.trip)}</p>`:''}
+    ${p.note?`<p class="foot-note">${esc(p.note)}</p>`:''}</article>`).join('');
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${esc(title)}</title><style>
+  @page{size:A4;margin:15mm}*{box-sizing:border-box}body{margin:0;padding:18px;background:#eee6da;color:#493d34;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+  main{max-width:740px;margin:auto;padding:24px;background:#fffbf3;border:1px solid #d7c5af;border-radius:12px}
+  header{padding:24px 18px;background:#dce6dc;border-block:3px solid #8b9d88;break-inside:avoid;margin-bottom:18px}
+  h1{font-size:clamp(28px,6vw,46px);line-height:1.15;margin:6px 0}h2{font-size:22px;margin:5px 0}.edition,.foot-meta{font-size:14px;color:#5b5148}
+  article{padding:12px 16px;border:1px solid #dbcbb7;border-left:5px solid #8c9fa9;background:#f8efe0;margin:0 0 10px;break-inside:avoid}
+  article p{margin:3px 0}.foot-note{white-space:pre-wrap}.single article{padding:18px}.single .foot-note{padding-top:8px}
+  .writing{height:12mm;border-bottom:1px dashed #c6b69f}button{display:block;margin:0 auto 10px;border:1px solid #ab927a;border-radius:24px;background:#fff;font:inherit;padding:7px 16px}
+  @media print{body,main{padding:0;margin:0;background:white;border:0}button{display:none}header,article{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+  </style></head><body><button onclick="window.print()">列印／存成 PDF</button><main class="${single?'single':''}"><header>
+  ${single?`<div class="edition">${esc(title)}</div>`:''}<h1>${esc(heading)}</h1>
+  ${single?'':`<div>${entries.length} 筆足跡</div>`}</header>${cards}
+  ${single?'<section aria-label="手寫留白"><div class="writing"></div><div class="writing"></div><div class="writing"></div></section>':''}
+  </main></body></html>`;
+}
+function printFootJournal(){
+  const year=$('#foot-journal-year')?.value;
+  const entries=footprintJournalPlaces(footCache()).filter(place=>place.year===year);
+  if(entries.length)openPrintPage(footJournalHtml(year,entries));
+}
+
 function expFoot(){
   const c=footCache(),rows=[['國家／地區','地點','年份或日期','旅程','來源']];
   Object.entries(c).forEach(([id,t])=>(t.p||[]).forEach(p=>rows.push([p.cn||'',p.n,p.d||(t.s||'').slice(0,4),id=='manual'?'':t.n,id=='manual'?'自己新增':'旅程'])));
@@ -1291,7 +1664,13 @@ function openSettings(){
     h+=`<label style="margin-top:18px">匯出備份</label><button class="g" data-a="expCsv" style="width:100%;margin-bottom:8px">記帳明細與結算（Excel／試算表 .csv）</button><button class="g" data-a="expPrint" style="width:100%;margin-bottom:8px">行程手冊（可列印、存成 PDF）</button><button class="g" data-a="expJson" style="width:100%">完整備份（.json）</button><label class="chk" style="margin-top:8px"><input type="checkbox" id="expph"><span class="sub">完整備份也包含照片（檔案會比較大）</span></label><div class="sub" style="margin:6px 4px 0">檔案會下載到手機的「下載」資料夾，可以再放到雲端硬碟或傳給自己。</div>`;
     h+=`<label style="margin-top:18px">退出或刪除</label><button class="g" data-a="leaveTrip" style="width:100%">退出這趟旅程（只從我的清單移除）</button><div class="sub" style="margin:4px 4px 12px">旅伴中途不一起了、或你不想再看到這趟，請按這個。旅程和資料都還在，其他人照常使用，之後用連結隨時能再加入。</div><button class="d" data-a="delTrip" style="width:100%">刪除整趟旅程（所有人都看不到）</button>`;
   }
-  if(!S.tid)h+=`<label style="margin-top:18px">匯出備份</label><button class="g" data-a="expFoot" style="width:100%">我的足跡（.csv）</button><div class="sub" style="margin:6px 4px 0">旅程的匯出請進到那趟旅程的「設定」。</div>`;
+  if(!S.tid)h+=`<label style="margin-top:18px">備份與還原</label>
+    <button class="g" data-a="exportAllTrips" style="width:100%">全部旅程與足跡（JSON）</button>
+    <label class="chk"><input id="backup-photos" type="checkbox">備份包含照片</label>
+    <button class="g" data-a="pickBackups" style="width:100%;margin-top:8px">選擇 JSON 備份還原</button>
+    <label style="margin-top:18px">我的足跡</label>
+    <button class="g" data-a="footJournal" style="width:100%;margin-bottom:8px">年度足跡手帳（PDF）</button>
+    <button class="g" data-a="expFoot" style="width:100%">我的足跡（CSV）</button>`;
   if(!S.tid&&!isStandalone())h+=`<label style="margin-top:18px">安裝到手機桌面</label>${deferredInstall?`<button data-a="install" style="width:100%">安裝「旅遊記帳」到桌面</button>`:`<div class="sub">Android：用 Chrome 打開，按右上角選單，選「安裝應用程式」或「加到主畫面」。<br>iPhone：用 Safari 打開，按下方的分享鈕，選「加入主畫面」。</div>`}`;
   sheet(h);
 }
@@ -1372,6 +1751,11 @@ const act={
   expPrint:expPrint,
   expJson:expJson,
   expFoot:expFoot,
+  footJournal:openFootJournal,
+  printFootJournal:printFootJournal,
+  exportAllTrips,
+  pickBackups:()=>$('#backup-files')?.click(),
+  restoreSelected:(_value,button)=>restoreSelected(button),
   mems:id=>{
     const i=S.info[id],mem=(i&&i!=='l'?(i.members||[]):[]).filter(m=>!m.left);
     sheet(`<h3>旅伴（${mem.length} 人）</h3><div>${mem.map(m=>`<span class="nm">${esc(m.name)}</span>`).join('')}</div><div class="btns"><button class="g" data-a="close">關閉</button></div>`);
