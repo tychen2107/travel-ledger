@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>旅遊記帳</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f5efe5">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="旅遊記帳">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Huninn&display=swap" rel="stylesheet">
@@ -300,6 +308,11 @@ function origView(){
 
 /* ---------- views ---------- */
 function loginBtn(){return S.user?`<button class="g" data-a="logout">登出</button>`:`<button class="g" data-a="login">登入</button>`}
+const setThemeColor=()=>{const m=document.querySelector('meta[name=theme-color]');if(m)m.content=document.documentElement.dataset.t=='dark'?'#85745f':'#f5efe5'};
+let deferredInstall=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e});
+const isStandalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 /* footprints: places I ticked as visited, across all trips */
 const footCache=()=>{try{return JSON.parse(ls('tl_foot')||'{}')||{}}catch(e){return {}}};
 function footSave(c){ls('tl_foot',JSON.stringify(c));if(S.user)setDoc(doc(db,'users',S.user.uid,'meta','foot'),{trips:c}).catch(()=>{})}
@@ -1188,6 +1201,7 @@ function openSettings(){
     h+=`<label style="margin-top:18px">退出或刪除</label><button class="g" data-a="leaveTrip" style="width:100%">退出這趟旅程（只從我的清單移除）</button><div class="sub" style="margin:4px 4px 12px">旅伴中途不一起了、或你不想再看到這趟，請按這個。旅程和資料都還在，其他人照常使用，之後用連結隨時能再加入。</div><button class="d" data-a="delTrip" style="width:100%">刪除整趟旅程（所有人都看不到）</button>`;
   }
   if(!S.tid)h+=`<label style="margin-top:18px">匯出備份</label><button class="g" data-a="expFoot" style="width:100%">我的足跡（.csv）</button><div class="sub" style="margin:6px 4px 0">旅程的匯出請進到那趟旅程的「設定」。</div>`;
+  if(!S.tid&&!isStandalone())h+=`<label style="margin-top:18px">安裝到手機桌面</label>${deferredInstall?`<button data-a="install" style="width:100%">安裝「旅遊記帳」到桌面</button>`:`<div class="sub">Android：用 Chrome 打開，按右上角選單，選「安裝應用程式」或「加到主畫面」。<br>iPhone：用 Safari 打開，按下方的分享鈕，選「加入主畫面」。</div>`}`;
   sheet(h);
 }
 
@@ -1368,6 +1382,7 @@ const act={
   dropId:async id=>{if(!confirm('從你的清單移除這趟？（資料不會被刪掉）'))return;await dropFromList(id);render()},
   restoreTrip:async()=>{try{await updateDoc(doc(db,'trips',S.tid),{deleted:false});toast('已復原')}catch(e){toast('復原失敗：'+(e.code||e.message))}},
   cats:openCats,
+  install:async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice}catch(e){}deferredInstall=null;closeSheet()},
   mmem:openMembers,
   madd:()=>{mmSync();const n=($('#mnew').value||'').trim();if(!n)return toast('請輸入名字');S.mm.push({id:'m'+Date.now().toString(36),name:n});$('#mml').innerHTML=memRows();$('#mnew').value=''},
   mleft:i=>{
@@ -1457,7 +1472,7 @@ const act={
     try{await updateDoc(doc(db,'trips',S.tid),{members:M().map(m=>m.id==S.me?{...m,name:n}:m)});closeSheet();toast('已改名')}
     catch(e){toast('改名失敗：'+(e.code||e.message))}
   },
-  theme:v=>{ls('tl_theme',v);document.documentElement.dataset.t=v;openSettings()},
+  theme:v=>{ls('tl_theme',v);document.documentElement.dataset.t=v;setThemeColor();openSettings()},
   saveRates:async()=>{
     const rates={};
     document.querySelectorAll('.rt').forEach(i=>{const v=+i.value;if(v>0)rates[i.dataset.c]=v});
@@ -1515,6 +1530,7 @@ document.addEventListener('click',ev=>{
 });
 
 document.documentElement.dataset.t=ls('tl_theme')=='dark'?'dark':'light';
+setThemeColor();
 document.documentElement.dataset.art=ls('tl_art')||'scene';
 const first=new URLSearchParams(location.search).get('t');
 first?openTrip(first,false):render();
