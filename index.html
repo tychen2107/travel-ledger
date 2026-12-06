@@ -94,6 +94,11 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 a.lk{display:inline-block;margin:4px 6px 4px 0;padding:8px 14px;border-radius:99px;border:2px solid var(--bd);background:var(--card);color:var(--tx);text-decoration:none;font-weight:700;font-size:16px}
 .ldone{text-decoration:line-through;opacity:.6}
 .tcard{padding:14px 16px}
+.trip-history{margin-top:16px}.trip-history>button{width:100%;margin-bottom:8px}
+.trip-heading{display:flex;align-items:center;gap:6px}
+.trip-heading .row{flex:1;min-width:0;gap:6px}
+.trip-heading .pill{font-size:clamp(11px,3.5vw,14px);padding-inline:clamp(5px,2vw,12px)}
+.trip-heading .trip-account{flex:none;font-size:13px;min-height:44px;padding:4px 8px;white-space:nowrap}
 .tn{font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;text-align:left}
 .pill{flex:none;font-size:14px;font-weight:700;padding:3px 12px;border-radius:99px;background:var(--pri);color:var(--on)}
 .pill.on{background:#9bd9b0;color:#24432f}
@@ -127,7 +132,7 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,collection,onSnapshot,query,orderBy,serverTimestamp,arrayUnion,getDocs,where,increment} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,collection,onSnapshot,query,orderBy,serverTimestamp,arrayUnion,getDocs,getDocsFromServer,where,increment,runTransaction,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const app=initializeApp({
   apiKey:"AIzaSyDuy_r37AhVRdNtbwjtIIROgaukOgpW5-Y",
@@ -180,10 +185,10 @@ onAuthStateChanged(auth,u=>{
 });
 
 /* ---------- open / leave trip ---------- */
-function openTrip(id,push=true){
+function openTrip(id,push=true,tab='plan'){
   S.u2&&S.u2();S.u3&&S.u3();S.u4&&S.u4();S.u5&&S.u5();S.u6&&S.u6();S.u7&&S.u7();
-  Object.assign(S,{tid:id,trip:null,exps:[],stopsLoaded:false,stops:[],bk:[],slists:[],map:null,tab:'plan',flt:'all',me:ls('tl_me_'+id)});
-  if(push)try{history.pushState({},'','?t='+id)}catch(e){}
+  Object.assign(S,{tid:id,trip:null,exps:[],expensesLoaded:false,stopsLoaded:false,stops:[],bk:[],slists:[],map:null,tab,flt:'all',me:ls('tl_me_'+id)});
+  if(push)try{history.pushState({tab},'','?t='+id)}catch(e){}
   S.u2=onSnapshot(doc(db,'trips',id),d=>{
     if(!d.exists())S.trip=false;
     else{S.trip={id,...d.data()};addTrip(id,S.trip.name);footRecord()}
@@ -194,7 +199,7 @@ function openTrip(id,push=true){
   S.u7=onSnapshot(query(collection(db,'trips',id,'bookings'),orderBy('ts','asc')),s=>{S.bk=s.docs.map(d=>({id:d.id,...d.data()}));render()},()=>{});
   S.u4=onSnapshot(query(collection(db,'trips',id,'stops'),orderBy('ts','asc')),s=>{S.stops=s.docs.map(d=>({id:d.id,...d.data()}));S.stopsLoaded=true;footRecord();render()},()=>{});
   S.u3=onSnapshot(query(collection(db,'trips',id,'expenses'),orderBy('ts','desc')),s=>{
-    S.exps=s.docs.map(d=>({id:d.id,...d.data()}));render();
+    S.exps=s.docs.map(d=>({id:d.id,...d.data()}));S.expensesLoaded=true;render();
   });
   render();
 }
@@ -224,12 +229,12 @@ function deletedCards(){
   return `<div class="sub" style="margin:18px 4px 6px"><b>已刪除的旅程</b>　資料還在，可以復原</div>`+d.map(t=>`<div class="card" style="padding:12px 14px"><b>${esc(S.info[t.id].name||t.name)}</b><div class="btns" style="margin-top:8px"><button data-a="restoreId" data-v="${esc(t.id)}">復原</button><button class="g" data-a="dropId" data-v="${esc(t.id)}">從清單移除</button></div></div>`).join('');
 }
 function goHome(push=true){
-  S.info={};
+  S.info={};S.historyOpen=false;
   S.u2&&S.u2();S.u3&&S.u3();S.u4&&S.u4();S.u5&&S.u5();S.u6&&S.u6();S.u7&&S.u7();S.tid=null;S.trip=null;
   if(push)try{history.pushState({},'','./')}catch(e){}
   render();
 }
-window.addEventListener('popstate',()=>{const t=new URLSearchParams(location.search).get('t');t?openTrip(t,false):goHome(false)});
+window.addEventListener('popstate',()=>{const t=new URLSearchParams(location.search).get('t');t?openTrip(t,false,history.state?.tab):goHome(false)});
 
 /* ---------- calculations ---------- */
 const M=()=>S.trip.members;
@@ -281,12 +286,12 @@ function mkTr(b){
   }
   return tr;
 }
-function calcOrig(){
+function calcOrig(trip=S.trip,expenses=S.exps){
   const g={};
-  S.exps.forEach(e=>{
+  expenses.forEach(e=>{
     if(e.status!='done'||e.split.t=='personal')return;
-    const c=e.cur||S.trip.cur,b=g[c]||(g[c]={});
-    M().forEach(m=>{if(b[m.id]===undefined)b[m.id]=0});
+    const c=e.cur||trip.cur,b=g[c]||(g[c]={});
+    (trip.members||[]).forEach(m=>{if(b[m.id]===undefined)b[m.id]=0});
     Object.entries(e.payers).forEach(([i,v])=>b[i]=(b[i]||0)+v);
     Object.entries(owed(e)).forEach(([i,v])=>b[i]=(b[i]||0)-v);
   });
@@ -294,6 +299,23 @@ function calcOrig(){
 }
 const modeChips=()=>`<div class="chips"><button class="${S.sm=='twd'?'g':''}" data-a="sm" data-v="orig">原幣償還</button><button class="${S.sm=='twd'?'':'g'}" data-a="sm" data-v="twd">統一換算台幣</button></div>`;
 const pk=(c,t)=>`${c}_${t[0]}_${t[1]}_${String(t[2]).replace('.','p')}`;
+function settlementBlock(trip,expenses){
+  if(tripStatus(trip)?.g!==3)return '旅程結束後可以標記已結清。';
+  if(expenses.some(e=>e.status!=='done'))return '請先補齊待補充的帳目。';
+  if(calcOrig(trip,expenses).some(({c,tr})=>tr.some(t=>!trip.paid?.[pk(c,t)])))return '請先勾選所有已支付的款項。';
+  return '';
+}
+function settlementView(){
+  if(!S.expensesLoaded)return '';
+  if(isArchived(S.trip))return '<div class="card sub">已結清，這趟旅程已收進歷史旅程。</div>';
+  const reason=settlementBlock(S.trip,S.exps);
+  return `<div class="card"><button class="g" data-a="settleTrip" ${reason||S.settling?'disabled':''}>標記已結清</button>${reason?`<div class="sub" style="margin-top:6px">${reason}</div>`:''}</div>`;
+}
+const reopenSettlement=()=>({settledAt:null,expenseRevision:increment(1)});
+function expenseTerms(expense){
+  const pairs=map=>Object.entries(map||{}).sort(([a],[b])=>a.localeCompare(b));
+  return JSON.stringify([expense.status,expense.cur,expense.amount,pairs(expense.payers),expense.split?.t,pairs(expense.split?.w)]);
+}
 function origView(){
   const gs=calcOrig();
   if(!gs.length)return `<div class="card sub">還沒有可結算的帳目。</div>`;
@@ -446,27 +468,31 @@ function tripStatus(i){
   if(today<=b)return {g:0,t:'旅行中 第 '+(diff(a,today)+1)+' 天',c:'on'};
   return {g:3,t:'已結束',c:'end'};
 }
-function tripCards(ts){
+const isArchived=trip=>!!trip?.settledAt&&tripStatus(trip)?.g===3;
+function tripCards(ts,showGroups=true){
   if(!ts.length)return `<div class="card sub" style="text-align:center">${ICON}<br>還沒有旅程，建立第一趟吧。</div>`;
   const rows=ts.map(t=>{const i=S.info[t.id],ok=i&&i!=='l';return {t,i:ok?i:null,st:ok?tripStatus(i):null}});
   const g=r=>r.st?r.st.g:2;
   rows.sort((x,y)=>g(x)-g(y)||(g(x)==1?(x.i.start<y.i.start?-1:1):g(x)==3?((y.i.end||y.i.start)<(x.i.end||x.i.start)?-1:1):0));
-  const titles=['旅行中','即將出發','還沒排日期','已結束'];
+  const titles=['旅行中','即將出發','還沒排日期','已結束 · 待結清'];
   let last=-1,h='';
   rows.forEach(r=>{
-    if(g(r)!==last){last=g(r);h+=`<div class="sub" style="margin:14px 4px 6px"><b>${titles[last]}</b></div>`}
+    if(showGroups&&g(r)!==last){last=g(r);h+=`<div class="sub" style="margin:14px 4px 6px"><b>${titles[last]}</b></div>`}
     const {t,i,st}=r,mem=(i?(i.members||[]):[]).filter(m=>!m.left);
     const names=mem.length>3?mem.slice(0,3).map(m=>m.name).join('、')+' 等 '+mem.length+' 人':mem.map(m=>m.name).join('、');
     const n=i&&i.start&&i.end&&i.end>i.start?Math.round((new Date(i.end+'T00:00:00')-new Date(i.start+'T00:00:00'))/864e5)+1:0;
-    h+=`<div class="card trip tcard" role="button" tabindex="0" data-a="open" data-v="${esc(t.id)}"><div class="row" style="margin:0"><b class="tn">${esc(i&&i.name?i.name:t.name)}</b>${st?`<span class="pill ${st.c}">${st.t}</span>`:''}</div>${(i&&i.start)||mem.length?`<div class="row" style="margin:6px 0 0;gap:10px">${i&&i.start?`<span class="sub" style="flex:none">${esc(fmtRange(i.start,i.end))}${n?' · '+n+' 天':''}</span>`:''}${mem.length?`<span class="mem" data-a="mems" data-v="${esc(t.id)}" style="justify-content:${i&&i.start?'flex-end':'flex-start'}"><span class="sub ell">${esc(names)}</span></span>`:''}</div>`:''}</div>`;
+    h+=`<div class="card trip tcard" data-a="open" data-v="${esc(t.id)}"><div class="trip-heading"><div class="row" role="button" tabindex="0" style="margin:0"><b class="tn">${esc(i&&i.name?i.name:t.name)}</b>${st?`<span class="pill ${st.c}">${st.t}</span>`:''}</div><button class="g trip-account" data-a="openExpenses" data-v="${esc(t.id)}">記帳</button></div>${(i&&i.start)||mem.length?`<div class="row" style="margin:6px 0 0;gap:10px">${i&&i.start?`<span class="sub" style="flex:none">${esc(fmtRange(i.start,i.end))}${n?' · '+n+' 天':''}</span>`:''}${mem.length?`<span class="mem" data-a="mems" data-v="${esc(t.id)}" style="justify-content:${i&&i.start?'flex-end':'flex-start'}"><span class="sub ell">${esc(names)}</span></span>`:''}</div>`:''}</div>`;
   });
   return h;
 }
 function home(){
   const ts=allTrips().filter(t=>{const i=S.info[t.id];return !(i&&i!=='l'&&i.deleted)});
+  const history=ts.filter(t=>isArchived(S.info[t.id]));
+  const current=ts.filter(t=>!isArchived(S.info[t.id]));
+  const historySection=history.length?`<section class="trip-history"><button class="g" data-a="toggleHistory" aria-expanded="${!!S.historyOpen}">歷史旅程（${history.length}） <span aria-hidden="true">${S.historyOpen?'▴':'▾'}</span></button>${S.historyOpen?tripCards(history,false):''}</section>`:'';
   return `<header><h1>${ICON}<span class="br">旅遊記帳</span></h1><button class="g" data-a="set">設定</button>${loginBtn()}</header><main>
   ${S.user?`<p class="sub">已登入：${esc(S.user.displayName||S.user.email)}，旅程會跟著帳號走</p>`:`<p class="sub">登入後換手機也找得回旅程。朋友用連結就能參與，不用登入。</p>`}
-  ${homeTabs()}${S.hv=='foot'?footView():tripCards(ts)+deletedCards()+'<button class="fab" data-a="newTrip">＋ 新增旅程</button>'}</main>`;
+  ${homeTabs()}${S.hv=='foot'?footView():(current.length||!history.length?tripCards(current):'')+historySection+deletedCards()+'<button class="fab" data-a="newTrip">＋ 新增旅程</button>'}</main>`;
 }
 function lab(e){
   if(e.status!='done')return `<span class="badge">待補充</span>`;
@@ -498,7 +524,7 @@ function tripView(){
     body=`${c.pend?`<div class="card" style="background:var(--warnb);color:var(--warn)">還有 ${c.pend} 筆待補充，沒有算進結算，結果可能不準。</div>`:''}
     ${origView()}
     ${S.me?`<div class="card"><div class="row"><span>我的總花費（分擔＋個人）</span><span class="amt">${money(c.mine,base)}</span></div></div>`:''}
-    ${statsView()}`;
+    ${statsView()}${settlementView()}`;
   }
   return hd(S.trip.name)+`<main>
   <div class="row sub"><span>我是：${S.me?esc(nm(S.me)):'未選擇'}</span><span>${S.me?`<button class="g" data-a="rename">改名</button> `:''}<button class="g" data-a="who">更換</button></span></div>
@@ -1178,10 +1204,22 @@ async function saveExp(){
   }
   const cur=$('#fc').value;ls('tl_cur_'+S.tid,cur);const data={cur,amount:amt,note:$('#fn').value.trim(),cat:S.fcat||null,sub:S.fsub||null,payers,split,status:split?'done':'pending'};
   try{
-    let eid=S.ef.id;
-    if(eid)await updateDoc(doc(db,'trips',S.tid,'expenses',eid),data);
-    else eid=(await addDoc(collection(db,'trips',S.tid,'expenses'),{...data,by:S.me||null,ts:serverTimestamp()})).id;
-    await phSave(['trips',S.tid,'expenses',eid]);
+    const id=S.tid, tripRef=doc(db,'trips',id), expenses=collection(tripRef,'expenses');
+    const ref=S.ef.id?doc(expenses,S.ef.id):doc(expenses);
+    if(S.ef.id){
+      await runTransaction(db,async tx=>{
+        const prior=await tx.get(ref);
+        if(!prior.exists())throw new Error('找不到這筆帳目');
+        tx.update(ref,data);
+        if(expenseTerms(prior.data())!==expenseTerms(data))tx.update(tripRef,reopenSettlement());
+      });
+    }else{
+      const batch=writeBatch(db);
+      batch.set(ref,{...data,by:S.me||null,ts:serverTimestamp()});
+      batch.update(tripRef,reopenSettlement());
+      await batch.commit();
+    }
+    await phSave(['trips',id,'expenses',ref.id]);
     closeSheet();
   }catch(err){toast('儲存失敗：'+(err.code||err.message))}
 }
@@ -1210,6 +1248,26 @@ const act={
   login:()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>toast('登入失敗：'+e.code)),
   logout:()=>signOut(auth),
   open:id=>openTrip(id),
+  openExpenses:id=>openTrip(id,true,'exp'),
+  toggleHistory:()=>{S.historyOpen=!S.historyOpen;render()},
+  settleTrip:async()=>{
+    if(S.settling||!S.trip||!S.expensesLoaded||settlementBlock(S.trip,S.exps))return;
+    if(!confirm('確定款項都已處理完成，要將這趟旅程收進歷史旅程？'))return;
+    const id=S.tid, ref=doc(db,'trips',id);
+    S.settling=true;render();
+    try{
+      const blocked=await runTransaction(db,async tx=>{
+        const trip=(await tx.get(ref)).data();
+        if(!trip||trip.deleted)return '找不到旅程。';
+        const snapshot=await getDocsFromServer(collection(db,'trips',id,'expenses'));
+        const reason=settlementBlock(trip,snapshot.docs.map(d=>d.data()));
+        if(!reason)tx.update(ref,{settledAt:serverTimestamp()});
+        return reason;
+      });
+      toast(blocked||'已結清，旅程已收進歷史旅程');
+    }catch(e){toast('結清失敗：'+(e.code||e.message))}
+    finally{S.settling=false;render()}
+  },
   home:()=>goHome(),
   newTrip:newTripSheet,
   close:closeSheet,
@@ -1359,7 +1417,7 @@ const act={
     if(!name)return toast('旅程名稱不能是空的');
     if(a&&b&&b<a)return toast('回程日期不能早於去程');
     try{
-      await updateDoc(doc(db,'trips',S.tid),{name,desc:$('#td2').value.trim(),start:a,end:b,cur:$('#tc2').value});
+      await updateDoc(doc(db,'trips',S.tid),{name,desc:$('#td2').value.trim(),start:a,end:b,cur:$('#tc2').value,...($('#tc2').value===S.trip.cur?{}:{settledAt:null})});
       const e=S.local.find(t=>t.id==S.tid);if(e){e.name=name;ls('tl_trips',JSON.stringify(S.local))}
       toast('已儲存');closeSheet();
     }catch(e){toast('儲存失敗：'+(e.code||e.message))}
@@ -1463,7 +1521,7 @@ const act={
   },
   art:v=>{ls('tl_art',v);document.documentElement.dataset.art=v;openSettings()},
   paid:async(k,el)=>{
-    try{await updateDoc(doc(db,'trips',S.tid),{['paid.'+k]:el.checked})}
+    try{await updateDoc(doc(db,'trips',S.tid),{['paid.'+k]:el.checked,...(el.checked?{}:{settledAt:null})})}
     catch(e){toast('更新失敗：'+(e.code||e.message));render()}
   },
   rename:()=>sheet(`<h3>修改我的名字</h3><input id="rn" maxlength="20" value="${esc(nm(S.me))}"><div class="btns"><button class="g" data-a="close">取消</button><button data-a="saveName">儲存</button></div>`),
@@ -1476,7 +1534,7 @@ const act={
   saveRates:async()=>{
     const rates={};
     document.querySelectorAll('.rt').forEach(i=>{const v=+i.value;if(v>0)rates[i.dataset.c]=v});
-    try{await updateDoc(doc(db,'trips',S.tid),{rates});toast('已儲存匯率');closeSheet()}
+    try{await updateDoc(doc(db,'trips',S.tid),{rates,...(Object.entries(rates).some(([c,v])=>v!==rate(c))?{settledAt:null}:{})});toast('已儲存匯率');closeSheet()}
     catch(e){toast('儲存失敗：'+(e.code||e.message))}
   },
   tab:v=>{S.tab=v;S.map=null;render()},
@@ -1494,7 +1552,15 @@ const act={
   },
   del:async()=>{
     if(!confirm('確定刪除這筆帳目？'))return;
-    try{await phPurge(['trips',S.tid,'expenses',S.ef.id]);await deleteDoc(doc(db,'trips',S.tid,'expenses',S.ef.id));closeSheet()}
+    const path=['trips',S.tid,'expenses',S.ef.id];
+    try{
+      await phPurge(path);
+      const batch=writeBatch(db);
+      batch.delete(doc(db,...path));
+      batch.update(doc(db,'trips',path[1]),reopenSettlement());
+      await batch.commit();
+      closeSheet();
+    }
     catch(e){toast('刪除失敗：'+(e.code||e.message))}
   },
   share:async()=>{
@@ -1533,7 +1599,7 @@ document.documentElement.dataset.t=ls('tl_theme')=='dark'?'dark':'light';
 setThemeColor();
 document.documentElement.dataset.art=ls('tl_art')||'scene';
 const first=new URLSearchParams(location.search).get('t');
-first?openTrip(first,false):render();
+first?openTrip(first,false,history.state?.tab):render();
 </script>
 </body>
 </html>
