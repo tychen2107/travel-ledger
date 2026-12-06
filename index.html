@@ -192,7 +192,7 @@ onAuthStateChanged(auth,u=>{
 /* ---------- open / leave trip ---------- */
 function openTrip(id,push=true,tab='plan',day=null){
   S.u2&&S.u2();S.u3&&S.u3();S.u4&&S.u4();S.u5&&S.u5();S.u6&&S.u6();S.u7&&S.u7();
-  Object.assign(S,{tid:id,trip:null,exps:[],expensesLoaded:false,stopsLoaded:false,stops:[],bk:[],slists:[],map:null,tab,day,todayShortcut:!!day,flt:'all',me:ls('tl_me_'+id)});
+  Object.assign(S,{tid:id,trip:null,exps:[],expensesLoaded:false,stopsLoaded:false,stops:[],bk:[],slists:[],map:null,tab,day,todayShortcut:!!day,sm:ls('tl_settlement_mode_'+id)==='twd'?'twd':'orig',flt:'all',me:ls('tl_me_'+id)});
   if(push)try{history.pushState({tab,day},'','?t='+id)}catch(e){}
   S.u2=onSnapshot(doc(db,'trips',id),d=>{
     if(!d.exists())S.trip=false;
@@ -302,12 +302,139 @@ function calcOrig(trip=S.trip,expenses=S.exps){
   });
   return Object.entries(g).map(([c,b])=>({c,b,tr:mkTr(b)}));
 }
-const modeChips=()=>`<div class="chips"><button class="${S.sm=='twd'?'g':''}" data-a="sm" data-v="orig">原幣償還</button><button class="${S.sm=='twd'?'':'g'}" data-a="sm" data-v="twd">統一換算台幣</button></div>`;
 const pk=(c,t)=>`${c}_${t[0]}_${t[1]}_${String(t[2]).replace('.','p')}`;
+const settlementReceipts=trip=>Array.isArray(trip.settlementPayments)?trip.settlementPayments:[];
+function openSettlementBalances(trip,expenses){
+  const groups=calcOrig(trip,expenses);
+  const balances=new Map();
+  function apply(c,from,to,amount){
+    if(!balances.has(c))balances.set(c,{});
+    const b=balances.get(c);
+    b[from]=(b[from]||0)-amount;
+    b[to]=(b[to]||0)+amount;
+  }
+  for(const group of groups){
+    for(const row of group.tr){
+      if(!trip.paid?.[pk(group.c,row)])apply(group.c,...row);
+    }
+  }
+  for(const receipt of settlementReceipts(trip)){
+    for(const {c,from,to,amount} of receipt.parts)apply(c,to,from,amount);
+  }
+  return [...balances].sort(([a],[b])=>a.localeCompare(b)).map(([c,b])=>({c,b,tr:mkTr(b)}));
+}
+function unifiedPayments(groups,trip){
+  const edges=[], balances=new Map(), outgoing=new Map(), epsilon=1e-7;
+  for(const {c,tr} of groups)for(const [from,to,amount] of tr){
+    const fx=c===BASE?1:trip.rates?.[c]>0?trip.rates[c]:(DEF[c]||1);
+    const edge={c,from,to,fx,left:amount*fx};
+    edges.push(edge);
+    if(!outgoing.has(from))outgoing.set(from,[]);
+    outgoing.get(from).push(edge);
+    balances.set(from,(balances.get(from)||0)-edge.left);
+    balances.set(to,(balances.get(to)||0)+edge.left);
+  }
+  const rows=new Map(), offset=[];
+  for(const [from] of balances){
+    while(balances.get(from)<-epsilon){
+      const queue=[from], seen=new Map([[from,null]]);
+      let to=null;
+      for(let i=0;i<queue.length&&!to;i++){
+        const node=queue[i];
+        if(balances.get(node)>epsilon){to=node;break}
+        for(const edge of outgoing.get(node)||[]){
+          if(edge.left>epsilon&&!seen.has(edge.to)){
+            seen.set(edge.to,edge);queue.push(edge.to);
+          }
+        }
+      }
+      if(!to)break;
+      const path=[];
+      for(let node=to;node!==from;){
+        const edge=seen.get(node);path.push(edge);node=edge.from;
+      }
+      const amount=Math.min(-balances.get(from),balances.get(to),...path.map(edge=>edge.left));
+      for(const edge of path)edge.left-=amount;
+      balances.set(from,balances.get(from)+amount);
+      balances.set(to,balances.get(to)-amount);
+      const key=JSON.stringify([from,to]), row=rows.get(key)||{from,to,amount:0,parts:[]};
+      row.amount+=amount;
+      row.parts.push(...path.map(edge=>({c:edge.c,from:edge.from,to:edge.to,amount:amount/edge.fx})));
+      rows.set(key,row);
+    }
+  }
+  for(const edge of edges){
+    if(edge.left>epsilon)offset.push({c:edge.c,from:edge.from,to:edge.to,amount:edge.left/edge.fx});
+  }
+  const result=[];
+  for(const row of rows.values()){
+    const amount=r2(row.amount);
+    if(amount>0)result.push({...row,c:BASE,amount});
+    else offset.push(...row.parts);
+  }
+  if(offset.length)result.push({c:BASE,from:null,to:null,amount:0,parts:offset});
+  return result;
+}
+function pendingSettlement(trip=S.trip,expenses=S.exps,mode=S.sm){
+  const groups=openSettlementBalances(trip,expenses);
+  if(mode==='twd')return unifiedPayments(groups,trip);
+  return groups.flatMap(({c,tr})=>tr.map(([from,to,amount])=>({c,from,to,amount,parts:[{c,from,to,amount}]})));
+}
+const modeChips=()=>`<div class="chips"><button class="${S.sm==='twd'?'g':''}" data-a="sm" data-v="orig" aria-pressed="${S.sm!=='twd'}">原幣分開</button><button class="${S.sm==='twd'?'':'g'}" data-a="sm" data-v="twd" aria-pressed="${S.sm==='twd'}">統一用台幣</button></div>`;
+const transferLabel=row=>row.from?`${esc(nm(row.from))} → ${esc(nm(row.to))}`:'確認互抵';
+function settlementTransfers(){
+  const pending=pendingSettlement(),receipts=settlementReceipts(S.trip);
+  const legacy=calcOrig().flatMap(({c,tr})=>tr.filter(t=>S.trip.paid?.[pk(c,t)]).map(([from,to,amount])=>({c,from,to,amount,key:pk(c,[from,to,amount])})));
+  const row=(p,a,v,paid)=>`<div class="row${paid?' done':''}"><label class="chk"><input type="checkbox" data-a="${a}" data-v="${esc(v)}" ${paid?'checked':''}><span>${transferLabel(p)}</span></label><span class="amt">${money(p.amount,p.c)}</span></div>`;
+  let cards='';
+  if(S.sm==='twd'){
+    cards=`<div class="card"><b>剩餘款項 · 新台幣</b><div class="sub">已支付的款項已扣除。外幣按這趟旅程設定的匯率換算。</div>${pending.length?pending.map((p,i)=>row(p,'recordPayment',i,false)).join(''):'<div class="sub">沒有要再轉帳的款項。</div>'}</div>`;
+  }else{
+    cards=openSettlementBalances(S.trip,S.exps).filter(group=>group.tr.length).map(({c,b})=>{
+      const members=Object.entries(b).filter(([,v])=>r2(v)!==0).map(([id,v])=>
+        `<div class="row"><span>${esc(nm(id))}</span><span class="amt ${v>0?'pos':'neg'}">${v>0?'應收':'應付'} ${money(Math.abs(v),c)}</span></div>`).join('');
+      return `<div class="card"><b>${esc(sym(c)+' '+c)}</b>${members}<div class="sub">怎麼轉帳（勾選代表已支付）</div>${pending.map((p,i)=>p.c===c?row(p,'recordPayment',i,false):'').join('')}</div>`;
+    }).join('')
+      ||'<div class="card sub">沒有要再轉帳的款項。</div>';
+  }
+  if(receipts.length||legacy.length){
+    cards+=`<div class="card"><b>已確認付款與互抵</b>${receipts.map(p=>row(p,'undoPayment',p.id,true)).join('')}${legacy.map(p=>row(p,'paid',p.key,true)).join('')}</div>`;
+  }
+  return modeChips()+cards;
+}
+async function changeSettlementPayment(action,value,checkbox){
+  if(S.savingPayment){checkbox.checked=action!=='record';return}
+  const id=S.tid,mode=S.sm,ref=doc(db,'trips',id);
+  const expected=action==='record'?pendingSettlement()[+value]:null;
+  if(action==='record'&&(!checkbox.checked||!expected))return;
+  if(action!=='record'&&checkbox.checked)return;
+  const receiptId=crypto.randomUUID();
+  S.savingPayment=true;checkbox.disabled=true;
+  try{
+    await runTransaction(db,async tx=>{
+      const trip=(await tx.get(ref)).data();
+      if(!trip||trip.deleted)throw new Error('找不到旅程');
+      const receipts=settlementReceipts(trip);
+      if(action==='undo'){
+        tx.update(ref,{settlementPayments:receipts.filter(p=>p.id!==value),settledAt:null});
+      }else if(action==='legacy'){
+        tx.update(ref,{['paid.'+value]:false,settledAt:null});
+      }else{
+        const snapshot=await getDocsFromServer(collection(ref,'expenses'));
+        const updated=pendingSettlement(trip,snapshot.docs.map(d=>d.data()),mode);
+        const receipt=updated.find(p=>JSON.stringify(p)===JSON.stringify(expected));
+        if(!receipt)throw new Error('款項已更新，請重新確認付款金額');
+        tx.update(ref,{settlementPayments:[...receipts,{...receipt,id:receiptId,mode:mode||'orig'}]});
+      }
+    });
+  }catch(e){toast('更新付款失敗：'+(e.code||e.message))}
+  finally{S.savingPayment=false;checkbox.disabled=false;if(S.tid===id)render()}
+}
+
 function settlementBlock(trip,expenses){
   if(tripStatus(trip)?.g!==3)return '旅程結束後可以標記已結清。';
   if(expenses.some(e=>e.status!=='done'))return '請先補齊待補充的帳目。';
-  if(calcOrig(trip,expenses).some(({c,tr})=>tr.some(t=>!trip.paid?.[pk(c,t)])))return '請先勾選所有已支付的款項。';
+  if(pendingSettlement(trip,expenses,'orig').length)return '請先勾選所有已支付的款項。';
   return '';
 }
 function settlementView(){
@@ -323,24 +450,12 @@ function expenseTerms(expense){
 }
 function settlementProgress(pending){
   if(!S.expensesLoaded)return '';
-  const unpaid=calcOrig().reduce((total,{c,tr})=>total+tr.filter(t=>!S.trip.paid?.[pk(c,t)]).length,0);
+  const unpaid=pendingSettlement().length;
   return `<div class="card"><b>結算進度</b><div class="chips" style="margin-bottom:0">
     <button class="g" data-a="pendingExpenses" ${pending?'':'disabled'}>${pending} 筆待補充</button>
     <button class="g" data-a="firstUnpaid" ${unpaid?'':'disabled'}>${unpaid} 筆待確認付款</button>
   </div></div>`;
 }
-function origView(){
-  const gs=calcOrig();
-  if(!gs.length)return `<div class="card sub">還沒有可結算的帳目。</div>`;
-  const pd=k=>S.trip.paid?.[k];
-  return gs.map(({c,b,tr})=>{
-    const rows=tr.map(t=>{const k=pk(c,t);return `<div class="row${pd(k)?' done':''}"><label class="chk"><input type="checkbox" data-a="paid" data-v="${k}" ${pd(k)?'checked':''}><span>${esc(nm(t[0]))} → ${esc(nm(t[1]))}</span></label><span class="amt">${money(t[2],c)}</span></div>`}).join('');
-    const box=`<div class="card"><b>${sym(c)} ${c}</b>${M().filter(m=>!m.left||r2(b[m.id]||0)!=0).map(m=>{const v=r2(b[m.id]||0);return `<div class="row"><span>${esc(m.name)}${m.left?'（已離開）':''}</span><span class="amt ${v>0?'pos':v<0?'neg':''}">${v>0?'應收 ':v<0?'應付 ':''}${money(Math.abs(v),c)}</span></div>`}).join('')}<div class="sub" style="margin-top:8px">怎麼轉帳（勾選代表已支付）</div>${tr.length?rows:`<div class="sub">不用轉帳。</div>`}</div>`;
-    const twd=c!=BASE?`<div class="card"><b>折合新台幣</b> <small class="sub">匯率 ${c}：${rate(c).toFixed(4)}</small>${tr.length?tr.map(t=>`<div class="row${pd(pk(c,t))?' done':''}"><span>${esc(nm(t[0]))} → ${esc(nm(t[1]))}</span><span class="amt">${money(t[2]*rate(c),BASE)}</span></div>`).join(''):`<div class="sub">不用轉帳。</div>`}</div>`:'';
-    return box+twd;
-  }).join('');
-}
-
 /* ---------- views ---------- */
 function loginBtn(){return S.user?`<button class="g" data-a="logout">登出</button>`:`<button class="g" data-a="login">登入</button>`}
 const setThemeColor=()=>{const m=document.querySelector('meta[name=theme-color]');if(m)m.content=document.documentElement.dataset.t=='dark'?'#85745f':'#f5efe5'};
@@ -583,7 +698,7 @@ function tripView(){
   }else{
     const c=calc();
     body=`${settlementProgress(c.pend)}${c.pend?`<div class="card" style="background:var(--warnb);color:var(--warn)">還有 ${c.pend} 筆待補充，沒有算進結算，結果可能不準。</div>`:''}
-    ${origView()}
+    ${S.expensesLoaded?settlementTransfers():''}
     ${S.me?`<div class="card"><div class="row"><span>我的總花費（分擔＋個人）</span><span class="amt">${money(c.mine,base)}</span></div></div>`:''}
     ${statsView()}${settlementView()}`;
   }
@@ -903,6 +1018,11 @@ function dl(name,text,type){
 }
 const dstr=ts=>{try{const d=ts&&ts.toDate?ts.toDate():null;return d?ymd(d):''}catch(e){return ''}};
 const SPLITN={equal:'平均',share:'按份數',amount:'指定金額'};
+function settlementExportRows(){
+  const row=(p,paid)=>[p.c,p.from?nm(p.from):'互抵',p.to?nm(p.to):'',p.amount,r2(p.amount*rate(p.c)),paid?'是':'否'];
+  const legacy=calcOrig().flatMap(({c,tr})=>tr.filter(t=>S.trip.paid?.[pk(c,t)]).map(([from,to,amount])=>row({c,from,to,amount},true)));
+  return [...pendingSettlement().map(p=>row(p,false)),...settlementReceipts(S.trip).map(p=>row(p,true)),...legacy];
+}
 function expCsv(){
   const rows=[['日期','備註','分類','小分類','幣別','金額','付款人','分擔方式','分擔明細','折合新台幣','狀態']];
   [...S.exps].reverse().forEach(e=>{
@@ -913,11 +1033,8 @@ function expCsv(){
       (!done||t=='personal')?'':Object.entries(owed(e)).map(([i,v])=>nm(i)+' '+num(v)).join('；'),
       r2(e.amount*rate(e.cur)),done?'完成':'待補充']);
   });
-  const gs=calcOrig();
-  if(gs.length){
-    rows.push([],['結算（每種幣別分開算）'],['幣別','誰付','付給誰','金額','折合新台幣','已支付']);
-    gs.forEach(({c,tr})=>tr.forEach(t=>rows.push([c,nm(t[0]),nm(t[1]),t[2],r2(t[2]*rate(c)),S.trip.paid?.[pk(c,t)]?'是':'否'])));
-  }
+  const settlement=settlementExportRows();
+  if(settlement.length)rows.push([],['結算（'+(S.sm==='twd'?'統一用台幣':'原幣分開')+'）'],['幣別','誰付','付給誰','金額','折合新台幣','已支付'],...settlement);
   dl(safeName(S.trip.name)+'-記帳明細.csv',csvText(rows));
   toast('已下載，在手機的「下載」資料夾');
 }
@@ -947,8 +1064,8 @@ function tripJournalHtml(){
     it.sort((x,y)=>x.k.localeCompare(y.k));
     H.push(`<section class="journal-day"><h3>${d?`<span class="day-tab">D${i+1}</span> ${esc(dayLabel(d))}`:'未排日期'}</h3>${it.length?`<ol class="timeline">${it.map(({h:[time,detail]})=>`<li><span class="time">${time}</span><div>${detail}</div></li>`).join('')}</ol>`:'<p class="mut">沒有安排</p>'}</section>`);
   });
-  const gs=calcOrig();
-  if(gs.length)H.push(`<h2>結算</h2><table>${th(['幣別','誰付','付給誰','金額','折合新台幣','已支付'])}${gs.map(({c,tr})=>tr.map(x=>td([esc(c),esc(nm(x[0])),esc(nm(x[1])),num(x[2]),num(x[2]*rate(c)),S.trip.paid?.[pk(c,x)]?'是':'否'])).join('')).join('')}</table>`);
+  const settlement=settlementExportRows();
+  if(settlement.length)H.push(`<h2>結算</h2><table>${th(['幣別','誰付','付給誰','金額','折合新台幣','已支付'])}${settlement.map(row=>td(row.map(esc))).join('')}</table>`);
   const sl=S.slists.filter(l=>l.items&&l.items.length);
   if(sl.length)H.push(`<h2>共用清單</h2>${sl.map(l=>`<h3>${esc(l.name)}</h3><ul>${l.items.map(i=>`<li>${i.d?'☑':'☐'} ${esc(i.t)}${i.n?'（'+esc(i.n)+'）':''}</li>`).join('')}</ul>`).join('')}`);
   return `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t.name)} 旅行手帳</title><style>@page{size:A4;margin:14mm}
@@ -2114,10 +2231,10 @@ const act={
     }catch(e){toast('刪除失敗：'+(e.code||e.message))}
   },
   art:v=>{ls('tl_art',v);document.documentElement.dataset.art=v;openSettings()},
-  paid:async(k,el)=>{
-    try{await updateDoc(doc(db,'trips',S.tid),{['paid.'+k]:el.checked,...(el.checked?{}:{settledAt:null})})}
-    catch(e){toast('更新失敗：'+(e.code||e.message));render()}
-  },
+  sm:mode=>{S.sm=mode;ls('tl_settlement_mode_'+S.tid,mode);render()},
+  recordPayment:(value,el)=>changeSettlementPayment('record',value,el),
+  undoPayment:(value,el)=>changeSettlementPayment('undo',value,el),
+  paid:(value,el)=>changeSettlementPayment('legacy',value,el),
   rename:()=>sheet(`<h3>修改我的名字</h3><input id="rn" maxlength="20" value="${esc(nm(S.me))}"><div class="btns"><button class="g" data-a="close">取消</button><button data-a="saveName">儲存</button></div>`),
   saveName:async()=>{
     const n=$('#rn').value.trim();if(!n)return toast('名字不能是空的');
@@ -2134,7 +2251,7 @@ const act={
   tab:v=>{S.tab=v;S.map=null;render()},
   pendingExpenses:()=>{S.tab='exp';S.flt='pend';render();window.scrollTo(0,0)},
   firstUnpaid:()=>{
-    const box=$('input[data-a="paid"]:not(:checked)');
+    const box=$('input[data-a="recordPayment"]:not(:checked)');
     if(box){box.focus({preventScroll:true});box.closest('.row').scrollIntoView({block:'center'})}
   },
   flt:v=>{S.flt=v;render()},
