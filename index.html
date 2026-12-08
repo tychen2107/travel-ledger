@@ -1524,7 +1524,20 @@ async function saveBk(data){
   }catch(e){toast('儲存失敗：'+(e.code||e.message))}
 }
 /* lists: private (own account or this phone) and shared */
-const DEFLISTS=()=>[{id:'pre',name:'行前準備',items:[]},{id:'buy',name:'購買清單',items:[]}];
+const PREPARATION_ITEMS=[
+  ['passport','護照','確認護照效期'],
+  ['visa','簽證／入境許可','依目的地確認是否需要'],
+  ['insurance','旅遊保險','確認保障日期和保單'],
+  ['tickets','機票／交通票券',''],
+  ['accommodation','住宿訂單',''],
+  ['internet','網路／eSIM',''],
+  ['payment','現金／信用卡',''],
+  ['charging','充電器／轉接頭','']
+];
+const DEFLISTS=()=>[
+  {id:'pre',name:'行前準備',items:PREPARATION_ITEMS.map(([id,t,n])=>({id:'pre_'+id,t,n,d:false,by:null,pc:0}))},
+  {id:'buy',name:'購買清單',items:[]}
+];
 const privLists=()=>S.plists||DEFLISTS();
 const localLists=()=>{try{return JSON.parse(ls('tl_pl_'+S.tid)||'null')}catch(e){return null}};
 function subPriv(){

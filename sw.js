@@ -1,6 +1,6 @@
 // 旅遊記帳 service worker: network first, so a new index.html is always picked up right away;
 // the cached copy is only used when the phone is offline. Firebase / map traffic is never touched.
-const V='travel-ledger-v15';
+const V='travel-ledger-v16';
 self.addEventListener('install',e=>{
   e.waitUntil(caches.open(V).then(c=>c.addAll(['./','./index.html','./manifest-warm-taupe.webmanifest','./icon-192-warm-taupe.png','./icon-512-warm-taupe.png','./icon-maskable-512-warm-taupe.png','./apple-touch-icon-warm-taupe.png'])).then(()=>self.skipWaiting()));
 });
