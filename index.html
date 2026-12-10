@@ -668,6 +668,7 @@ function home(){
   const historySection=history.length?`<section class="trip-history"><button class="g" data-a="toggleHistory" aria-expanded="${!!S.historyOpen}">歷史旅程（${history.length}） <span aria-hidden="true">${S.historyOpen?'▴':'▾'}</span></button>${S.historyOpen?historyByYear(history):''}</section>`:'';
   return `<header><h1>${ICON}<span class="br">旅遊記帳</span></h1><button class="g" data-a="set">設定</button>${loginBtn()}</header><main>
   ${S.user?`<p class="sub">已登入：${esc(S.user.displayName||S.user.email)}，旅程會跟著帳號走</p>`:`<p class="sub">登入後換手機也找得回旅程。朋友用連結就能參與，不用登入。</p>`}
+  <div class="btns" style="margin:4px 0 10px"><button class="g" data-a="openSecureList">新版旅程</button></div>
   ${homeTabs()}${S.hv=='foot'?footView():(current.length||!history.length?tripCards(current):'')+historySection+'<button class="fab" data-a="newTrip">＋ 新增旅程</button>'}</main>`;
 }
 function lab(e){
@@ -1952,7 +1953,8 @@ const act={
     finally{S.settling=false;render()}
   },
   home:()=>goHome(),
-  newTrip:newTripSheet,
+  openSecureList:()=>location.assign('./secure.html'),
+  newTrip:()=>location.assign('./secure.html?new=1'),
   close:closeSheet,
   set:()=>{S.deletedOpen=false;openSettings()},
   listPhotoManager:openListPhotoManager,
