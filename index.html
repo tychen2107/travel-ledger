@@ -139,14 +139,15 @@ import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {getFirestore,Timestamp,doc,getDoc,getDocFromServer,setDoc,addDoc,updateDoc,deleteDoc,collection,onSnapshot,query,orderBy,serverTimestamp,arrayUnion,getDocs,getDocsFromServer,where,increment,runTransaction,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-const app=initializeApp({
+const liveConfig={
   apiKey:"AIzaSyDuy_r37AhVRdNtbwjtIIROgaukOgpW5-Y",
   authDomain:"travelledger-8ecf8.firebaseapp.com",
   projectId:"travelledger-8ecf8",
   storageBucket:"travelledger-8ecf8.firebasestorage.app",
   messagingSenderId:"365200427932",
   appId:"1:365200427932:web:74d5e8bf6e2fb122da1659"
-});
+};
+const app=initializeApp(liveConfig);
 const auth=getAuth(app),db=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -189,6 +190,132 @@ onAuthStateChanged(auth,u=>{
   render();
 });
 
+/* Two data stores, one list. Old routes and records remain unchanged. */
+const tripSpaceApp=initializeApp(liveConfig,'travel-secure-v1');
+const tripSpaceAuth=getAuth(tripSpaceApp), tripSpaceDb=getFirestore(tripSpaceApp);
+const unifiedContexts=[
+  {kind:'primary',auth,db,uid:null,rows:new Map(),foot:{}},
+  {kind:'device',auth:tripSpaceAuth,db:tripSpaceDb,uid:null,rows:new Map(),foot:{}}
+];
+const storedId=id=>'s:'+id, archiveId=id=>'secure-'+id, secureId=id=>String(id).startsWith('s:');
+function secureEntry(id){
+  if(!secureId(id))return null;
+  const matches=unifiedContexts.map(c=>c.rows.get(id.slice(2))).filter(r=>r?.data);
+  return matches.find(r=>r.data.ownerUid===r.ctx.uid)||matches[0]||null;
+}
+function secureRows(){
+  const ids=new Set(unifiedContexts.flatMap(c=>[...c.rows.keys()]));
+  return [...ids].map(id=>secureEntry(storedId(id))).filter(Boolean);
+}
+const mergedTrips=()=>[...allTrips(),...secureRows().map(r=>({id:storedId(r.nativeId),name:r.data.name}))];
+const tripInfo=id=>secureId(id)?secureEntry(id)?.data:S.info[id];
+const secureRoot=r=>doc(r.ctx.db,'secureTrips',r.nativeId);
+function secureLink(r,tab,day,photo=false){
+  const u=new URL('secure.html',location.href);
+  u.searchParams.set('t',r.nativeId);u.searchParams.set('account',r.ctx.kind);
+  if(tab&&tab!=='plan')u.searchParams.set('tab',tab);
+  if(day)u.searchParams.set('day',day);
+  if(photo)u.searchParams.set('photos','1');
+  return u.href;
+}
+function enterUnifiedTrip(id,push=true,tab='plan',day=null){
+  if(!secureId(id))return openTrip(id,push,tab,day);
+  const r=secureEntry(id);if(r)location.assign(secureLink(r,tab,day));
+}
+function observeSecureHome(ctx,u){
+  ctx.un?.();ctx.footUn?.();for(const r of ctx.rows.values())r.un?.();
+  ctx.rows.clear();ctx.foot={};ctx.uid=u?.uid||null;
+  render();
+  if(!u)return;
+  const uid=u.uid;
+  ctx.footUn=onSnapshot(doc(ctx.db,'secureUsers',uid,'meta','foot'),{includeMetadataChanges:true},d=>{
+    if(ctx.uid!==uid||d.metadata?.fromCache)return;ctx.foot=d.data()?.trips||{};render();
+  },()=>{if(ctx.uid===uid){ctx.foot={};render();}});
+  ctx.un=onSnapshot(doc(ctx.db,'secureUsers',uid),{includeMetadataChanges:true},snap=>{
+    if(ctx.uid!==uid||snap.metadata?.fromCache)return;
+    const ids=new Set((snap.data()?.trips||[]).map(t=>t?.id).filter(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(id)));
+    for(const [id,r] of ctx.rows){if(!ids.has(id)){r.un?.();ctx.rows.delete(id);}}
+    for(const nativeId of ids){
+      if(ctx.rows.has(nativeId))continue;
+      const r={ctx,nativeId,data:null};ctx.rows.set(nativeId,r);
+      r.un=onSnapshot(secureRoot(r),{includeMetadataChanges:true},d=>{
+        if(ctx.uid!==uid||ctx.rows.get(nativeId)!==r||d.metadata?.fromCache)return;
+        const v=d.data();r.data=v?{...v,members:(v.members||[]).map(m=>({...m,name:v.displayNames?.[m.id]||m.name}))}:null;render();
+      },()=>{
+        if(ctx.uid===uid&&ctx.rows.get(nativeId)===r){r.data=null;render();}
+      });
+    }
+    render();
+  },()=>{if(ctx.uid===uid){for(const r of ctx.rows.values())r.un?.();ctx.rows.clear();render();}});
+}
+for(const c of unifiedContexts)onAuthStateChanged(c.auth,u=>observeSecureHome(c,c.kind==='primary'&&u?.isAnonymous?null:u));
+function mergedFootCache(){
+  const combined={...footCache()},geo=ccCache();
+  for(const r of secureRows()){
+    if(r.data.deleted)continue;
+    const raw=r.ctx.foot[r.nativeId];if(!raw||!Array.isArray(raw.p))continue;
+    const copy=raw.p.map(p=>{
+      if(p.cc||!footHasLocation(p))return {...p};
+      const g=geo[(Math.round(p.la*4)/4)+','+(Math.round(p.lo*4)/4)];
+      return g?{...p,cc:g.cc,cn:g.cn}:{...p};
+    });
+    combined[archiveId(r.nativeId)]={...raw,p:copy};
+  }
+  return combined;
+}
+async function secureMe(r,root=secureRoot(r)){
+  if(r.data.ownerUid===r.ctx.uid)return r.data.ownerSid||null;
+  return (await getDocFromServer(doc(root,'grants',r.ctx.uid))).data()?.sid||null;
+}
+async function refreshSecureFoot(){
+  const result=await Promise.allSettled(secureRows().map(async r=>{
+    if(r.data.deleted)return false;
+    const root=secureRoot(r),me=await secureMe(r,root);if(!me)return false;
+    const points=visitedFootprints(await readBackupDocs(collection(root,'stops')),me,r.ctx.foot[r.nativeId]?.p||[]);
+    const next={n:r.data.name,s:r.data.start||null,t:Date.now(),p:points};
+    await setDoc(doc(r.ctx.db,'secureUsers',r.ctx.uid,'meta','foot'),{trips:{[r.nativeId]:next}},{merge:true});
+    return true;
+  }));
+  return result.filter(x=>x.status==='fulfilled'&&x.value).length;
+}
+async function snapshotSecureTrip(r,withPhotos,stopsOnly=false){
+  const ref=secureRoot(r),me=await secureMe(r,ref);
+  const {ownerUid,ownerSid,shareEnabled,shareEpoch,restoreDraft,inviteCode,displayNames,...safe}=r.data;
+  const id=archiveId(r.nativeId);
+  if(stopsOnly)return {trip:{...safe,id},me,stops:r.data.deleted?[]:await readBackupDocs(collection(ref,'stops'))};
+  const personal=doc(r.ctx.db,'secureUsers',r.ctx.uid,'plists',r.nativeId);
+  const [pl,...groups]=await Promise.all([getDocFromServer(personal),...Object.values(backupGroups).map(name=>readBackupDocs(collection(ref,name)))]);
+  const result={app:'travel-ledger',version:1,trip:{...safe,id},me,privateLists:pl.data()?.lists||DEFLISTS()};
+  for(const [i,k] of Object.keys(backupGroups).entries())result[k]=groups[i];
+  if(withPhotos){
+    const photos=[];
+    for(const [k,group] of Object.entries(backupGroups))for(const row of result[k]){
+      const found=await readBackupDocs(collection(ref,group,row.id,'files'));
+      photos.push(...found.map(photo=>({...photo,parent:group+'/'+row.id})));
+    }
+    photos.push(...(await readBackupDocs(collection(personal,'files'))).map(photo=>({...photo,parent:'privateLists'})));
+    result.photos=photos;
+  }
+  return result;
+}
+function securePhotoManager(id){
+  const r=secureEntry(id);
+  if(r&&r.data.ownerUid===r.ctx.uid)location.assign(secureLink(r,null,null,true));
+}
+async function restoreSecureHidden(id){
+  const r=secureEntry(id);
+  if(!r||r.data.ownerUid!==r.ctx.uid)return toast('只有建立者可復原');
+  try{await updateDoc(secureRoot(r),{deleted:false});toast('已復原');}
+  catch(e){toast('復原失敗：'+(e.code||e.message));}
+}
+async function dropSecureFromList(id){
+  const r=secureEntry(id);if(!r)return;
+  const ref=doc(r.ctx.db,'secureUsers',r.ctx.uid);
+  try{await runTransaction(r.ctx.db,async tx=>{const list=(await tx.get(ref)).data()?.trips||[];
+    tx.set(ref,{trips:list.filter(t=>t.id!==r.nativeId)},{merge:true});});}
+  catch(e){toast('更新帳號清單失敗：'+(e.code||e.message));}
+}
+
 /* ---------- open / leave trip ---------- */
 function openTrip(id,push=true,tab='plan',day=null){
   S.u2&&S.u2();S.u3&&S.u3();S.u4&&S.u4();S.u5&&S.u5();S.u6&&S.u6();S.u7&&S.u7();
@@ -224,14 +351,15 @@ function fmtRange(a,b){
   return f(A,A.getFullYear()!=cy)+' – '+(B.getFullYear()!=A.getFullYear()?f(B,true):(B.getMonth()+1)+'/'+B.getDate());
 }
 async function dropFromList(id){
+  if(secureId(id))return dropSecureFromList(id);
   S.local=S.local.filter(t=>t.id!=id);ls('tl_trips',JSON.stringify(S.local));
   const had=S.cloud.some(t=>t.id==id);S.cloud=S.cloud.filter(t=>t.id!=id);
   if(S.user&&had){try{await setDoc(doc(db,'users',S.user.uid),{trips:S.cloud},{merge:true})}catch(e){toast('更新帳號清單失敗：'+(e.code||e.message))}}
 }
 function deletedCards(){
-  const d=allTrips().filter(t=>{const i=S.info[t.id];return i&&i!=='l'&&i.deleted});
+  const d=mergedTrips().filter(t=>{const i=tripInfo(t.id);return i&&i!=='l'&&i.deleted});
   if(!d.length)return '';
-  return `<section class="trip-history"><button class="g" data-a="toggleDeleted" aria-expanded="${!!S.deletedOpen}">已刪除的旅程（${d.length}） <span aria-hidden="true">${S.deletedOpen?'▴':'▾'}</span></button>${S.deletedOpen?d.map(t=>`<div class="card" style="padding:12px 14px"><b>${esc(S.info[t.id].name||t.name)}</b><div class="btns" style="margin-top:8px"><button data-a="restoreId" data-v="${esc(t.id)}">復原</button><button class="g" data-a="dropId" data-v="${esc(t.id)}">從清單移除</button>${canManageListPhotos()?`<button class="g" data-a="manageTripPhotos" data-v="${esc(t.id)}">清除清單照片</button>`:''}</div></div>`).join(''):""}</section>`;
+  return `<section class="trip-history"><button class="g" data-a="toggleDeleted" aria-expanded="${!!S.deletedOpen}">已刪除的旅程（${d.length}） <span aria-hidden="true">${S.deletedOpen?'▴':'▾'}</span></button>${S.deletedOpen?d.map(t=>`<div class="card" style="padding:12px 14px"><b>${esc(tripInfo(t.id).name||t.name)}</b><div class="btns" style="margin-top:8px"><button data-a="restoreId" data-v="${esc(t.id)}">復原</button><button class="g" data-a="dropId" data-v="${esc(t.id)}">從清單移除</button>${(secureId(t.id)?secureEntry(t.id)?.data.ownerUid===secureEntry(t.id)?.ctx.uid:canManageListPhotos())?`<button class="g" data-a="manageTripPhotos" data-v="${esc(t.id)}">清除清單照片</button>`:''}</div></div>`).join(''):""}</section>`;
 }
 function goHome(push=true,deletedTrip=null){
   S.info=deletedTrip?{[deletedTrip.id]:deletedTrip}:{};S.historyOpen=false;S.deletedOpen=false;
@@ -533,17 +661,17 @@ async function footRefresh(){
       c[t.id]={n:T.name,s:T.start||null,t:Date.now(),p:visitedFootprints(st.docs.map(d=>({...d.data(),id:d.id})),me,c[t.id]?.p)};ok++;
     }catch(e){}
   }
-  footSave(c);S.fskip=skipped;toast('已更新 '+ok+' 趟旅程'+(skipped?'，'+skipped+' 趟沒選過「我是誰」所以略過':''));render();
+  footSave(c);ok+=await refreshSecureFoot();S.fskip=skipped;toast('已更新 '+ok+' 趟旅程'+(skipped?'，'+skipped+' 趟沒選過「我是誰」所以略過':''));render();
 }
 const flag=cc=>(cc&&cc.length==2&&cc!='??')?String.fromCodePoint(...[...cc.toUpperCase()].map(ch=>127397+ch.charCodeAt(0))):'🏳️';
 const ccCache=()=>{try{return JSON.parse(ls('tl_cc')||'{}')||{}}catch(e){return {}}};
 let resolving=false;
 async function footResolve(){
   if(resolving)return;
-  const c0=footCache();if(!Object.values(c0).some(t=>(t.p||[]).some(p=>footHasLocation(p)&&!p.cc)))return;
+  const c0=mergedFootCache();if(!Object.values(c0).some(t=>(t.p||[]).some(p=>footHasLocation(p)&&!p.cc)))return;
   resolving=true;
   try{
-    const c=footCache(),cc=ccCache();let changed=false,n=0;
+    const c=mergedFootCache(),cc=ccCache(),oldIds=new Set(Object.keys(footCache()));let changed=false,n=0;
     for(const id in c)for(const p of (c[id].p||[])){
       if(p.cc||!footHasLocation(p))continue;
       const k=(Math.round(p.la*4)/4)+','+(Math.round(p.lo*4)/4);
@@ -556,11 +684,11 @@ async function footResolve(){
         await new Promise(r=>setTimeout(r,1100));
       }catch(e){break}
     }
-    if(changed){footSave(c);if(!S.tid&&S.hv=='foot')render()}
+    if(changed){footSave(Object.fromEntries(Object.entries(c).filter(([id])=>oldIds.has(id))));if(!S.tid&&S.hv=='foot')render()}
   }finally{resolving=false}
 }
 function footModel(){
-  const c=footCache(),trips=Object.entries(c).map(([id,v])=>({id,...v})).filter(t=>t.p&&t.p.length).sort((a,b)=>(a.s||'').localeCompare(b.s||''));
+  const c=mergedFootCache(),trips=Object.entries(c).map(([id,v])=>({id,...v})).filter(t=>t.p&&t.p.length).sort((a,b)=>(a.s||'').localeCompare(b.s||''));
   const cm={};let pending=0;
   trips.forEach(t=>t.p.forEach(p=>{if(!p.cc){if(footHasLocation(p))pending++}else if(p.cc!='??'){(cm[p.cc]=cm[p.cc]||{cc:p.cc,cn:p.cn||p.cc.toUpperCase(),n:0}).n++}}));
   const countries=Object.values(cm).sort((a,b)=>b.n-a.n);
@@ -636,7 +764,7 @@ function tripStatus(i){
 const isArchived=trip=>!!trip?.settledAt&&tripStatus(trip)?.g===3;
 function tripCards(ts,showGroups=true){
   if(!ts.length)return `<div class="card sub" style="text-align:center">${ICON}<br>還沒有旅程，建立第一趟吧。</div>`;
-  const rows=ts.map(t=>{const i=S.info[t.id],ok=i&&i!=='l';return {t,i:ok?i:null,st:ok?tripStatus(i):null}});
+  const rows=ts.map(t=>{const i=tripInfo(t.id),ok=i&&i!=='l';return {t,i:ok?i:null,st:ok?tripStatus(i):null}});
   const g=r=>r.st?r.st.g:2;
   rows.sort((x,y)=>g(x)-g(y)||(g(x)==1?(x.i.start<y.i.start?-1:1):g(x)==3?((y.i.end||y.i.start)<(x.i.end||x.i.start)?-1:1):0));
   const titles=['旅行中','即將出發','還沒排日期','已結束 · 待結清'];
@@ -653,7 +781,7 @@ function tripCards(ts,showGroups=true){
 function historyByYear(trips){
   const groups=new Map();
   for(const trip of trips){
-    const year=S.info[trip.id].start.slice(0,4);
+    const year=tripInfo(trip.id).start.slice(0,4);
     if(!groups.has(year))groups.set(year,[]);
     groups.get(year).push(trip);
   }
@@ -662,13 +790,12 @@ function historyByYear(trips){
   ).join('');
 }
 function home(){
-  const ts=allTrips().filter(t=>{const i=S.info[t.id];return !(i&&i!=='l'&&i.deleted)});
-  const history=ts.filter(t=>isArchived(S.info[t.id]));
-  const current=ts.filter(t=>!isArchived(S.info[t.id]));
+  const ts=mergedTrips().filter(t=>{const i=tripInfo(t.id);return !(i&&i!=='l'&&i.deleted)});
+  const history=ts.filter(t=>isArchived(tripInfo(t.id)));
+  const current=ts.filter(t=>!isArchived(tripInfo(t.id)));
   const historySection=history.length?`<section class="trip-history"><button class="g" data-a="toggleHistory" aria-expanded="${!!S.historyOpen}">歷史旅程（${history.length}） <span aria-hidden="true">${S.historyOpen?'▴':'▾'}</span></button>${S.historyOpen?historyByYear(history):''}</section>`:'';
   return `<header><h1>${ICON}<span class="br">旅遊記帳</span></h1><button class="g" data-a="set">設定</button>${loginBtn()}</header><main>
   ${S.user?`<p class="sub">已登入：${esc(S.user.displayName||S.user.email)}，旅程會跟著帳號走</p>`:`<p class="sub">登入後換手機也找得回旅程。朋友用連結就能參與，不用登入。</p>`}
-  <div class="btns" style="margin:4px 0 10px"><button class="g" data-a="openSecureList">新版旅程</button></div>
   ${homeTabs()}${S.hv=='foot'?footView():(current.length||!history.length?tripCards(current):'')+historySection+'<button class="fab" data-a="newTrip">＋ 新增旅程</button>'}</main>`;
 }
 function lab(e){
@@ -1149,16 +1276,16 @@ async function snapshotTrip(id,uid,withPhotos){
 }
 async function exportAllTrips(){
   if(S.backupOperation)return;
-  const ids=allTrips(),uid=S.user?.uid,withPhotos=!!$('#backup-photos')?.checked;
-  if(!ids.length&&!Object.keys(footCache()).length)return toast('目前沒有旅程或足跡可備份');
+  const ids=mergedTrips(),uid=S.user?.uid,withPhotos=!!$('#backup-photos')?.checked;
+  if(!ids.length&&!Object.keys(mergedFootCache()).length)return toast('目前沒有旅程或足跡可備份');
   S.backupOperation=true;
   try{
     const trips=[];
     for(const [i,trip] of ids.entries()){
       toast('整理備份 '+(i+1)+'／'+ids.length);
-      trips.push(await snapshotTrip(trip.id,uid,withPhotos));
+      const r=secureEntry(trip.id);trips.push(r?await snapshotSecureTrip(r,withPhotos):await snapshotTrip(trip.id,uid,withPhotos));
     }
-    const footprints=footprintsFromTrips(await loadFootprintCache(uid),trips);
+    const footprints=footprintsFromTrips({...mergedFootCache(),...await loadFootprintCache(uid)},trips);
     const archive={app:'travel-ledger-archive',version:1,exportedAt:new Date().toISOString(),trips,footprints};
     dl('旅遊記帳-全部備份-'+ymd(new Date())+'.json',JSON.stringify(archive),'application/json');
     toast('已下載 '+trips.length+' 趟旅程的備份');
@@ -1413,7 +1540,8 @@ async function expFoot(){
       const stops=trip.data().deleted?[]:await readBackupDocs(collection(ref,'stops'));
       trips.push({trip:{...trip.data(),id},stops,me});
     }
-    const c=footprintsFromTrips(await loadFootprintCache(S.user?.uid),trips);
+    for(const r of secureRows())trips.push(await snapshotSecureTrip(r,false,true));
+    const c=footprintsFromTrips({...mergedFootCache(),...await loadFootprintCache(S.user?.uid)},trips);
     const rows=[['國家／地區','地點','年份或日期','旅程','來源']];
     Object.entries(c).forEach(([id,t])=>(t.p||[]).forEach(p=>rows.push([p.cn||'',p.n,p.d||(t.s||'').slice(0,4),id==='manual'?'':t.n,id==='manual'?'自己新增':'旅程'])));
     dl('我的足跡.csv',csvText(rows));
@@ -1801,14 +1929,14 @@ function listPhotoSize(photo){
   return Number.isFinite(photo.n)&&photo.n>=0?photo.n:typeof photo.data==='string'?photo.data.length:0;
 }
 async function openListPhotoManager(){
-  if(!canManageListPhotos())return;
+  if(!canManageListPhotos()&&!secureRows().some(r=>r.data.ownerUid===r.ctx.uid))return;
   sheet2('<h3>清單照片管理</h3><p class="sub" id="photo-manager">讀取中…</p><div class="btns"><button class="g" data-a="close2">關閉</button></div>');
   const panel=$('#photo-manager');
   try{
-    const trips=(await getDocsFromServer(collection(db,'trips'))).docs
-      .map(d=>({...d.data(),id:d.id})).filter(trip=>listPhotoEligible(trip))
+    const trips=(canManageListPhotos()?(await getDocsFromServer(collection(db,'trips'))).docs:[])
+      .map(d=>({...d.data(),id:d.id})).concat(secureRows().filter(r=>r.data.ownerUid===r.ctx.uid).map(r=>({...r.data,id:storedId(r.nativeId)}))).filter(trip=>listPhotoEligible(trip))
       .sort((a,b)=>(b.end||'').localeCompare(a.end||''));
-    if(!canManageListPhotos()||$('#photo-manager')!==panel)return;
+    if($('#photo-manager')!==panel)return;
     panel.outerHTML=`<div id="photo-manager"><p class="sub">已刪除的旅程可直接清理。其他旅程須結束滿 180 天。</p>
       ${trips.length?trips.map(t=>`<button class="card trip" data-a="manageTripPhotos" data-v="${esc(t.id)}"><div class="row"><b>${esc(t.name)}</b><span class="sub">${t.deleted?'已刪除':esc(t.end)}</span></div></button>`).join(''):'<p class="sub">目前沒有符合清理條件的旅程。</p>'}</div>`;
   }catch(e){if($('#photo-manager')===panel)panel.textContent='讀取失敗：'+(e.code||e.message)}
@@ -1919,7 +2047,7 @@ function openSettings(){
     <button class="g" data-a="pickBackups" style="width:100%;margin-top:8px">選擇 JSON 備份還原</button>
     <label style="margin-top:18px">我的足跡</label>
     <button class="g" data-a="expFoot" style="width:100%">我的足跡（CSV）</button>`;
-  if(!S.tid&&canManageListPhotos())h+=`<label style="margin-top:18px">清單照片</label><button class="g" style="width:100%" data-a="listPhotoManager">清單照片管理</button>`;
+  if(!S.tid&&(canManageListPhotos()||secureRows().some(r=>r.data.ownerUid===r.ctx.uid)))h+=`<label style="margin-top:18px">清單照片</label><button class="g" style="width:100%" data-a="listPhotoManager">清單照片管理</button>`;
   if(!S.tid)h+=`<div id="deleted-trip-settings">${deletedCards()}</div>`;
   if(!S.tid&&!isStandalone())h+=`<label style="margin-top:18px">安裝到手機桌面</label>${deferredInstall?`<button data-a="install" style="width:100%">安裝「旅遊記帳」到桌面</button>`:`<div class="sub">Android：用 Chrome 打開，按右上角選單，選「安裝應用程式」或「加到主畫面」。<br>iPhone：用 Safari 打開，按下方的分享鈕，選「加入主畫面」。</div>`}`;
   sheet(h);
@@ -1929,9 +2057,9 @@ function openSettings(){
 const act={
   login:()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>toast('登入失敗：'+e.code)),
   logout:()=>signOut(auth),
-  open:id=>openTrip(id),
-  openExpenses:id=>openTrip(id,true,'exp'),
-  openToday:id=>openTrip(id,true,'plan',ymd(new Date())),
+  open:id=>enterUnifiedTrip(id),
+  openExpenses:id=>enterUnifiedTrip(id,true,'exp'),
+  openToday:id=>enterUnifiedTrip(id,true,'plan',ymd(new Date())),
   toggleDeleted:()=>{S.deletedOpen=!S.deletedOpen;render()},
   toggleHistory:()=>{S.historyOpen=!S.historyOpen;render()},
   settleTrip:async()=>{
@@ -1953,12 +2081,11 @@ const act={
     finally{S.settling=false;render()}
   },
   home:()=>goHome(),
-  openSecureList:()=>location.assign('./secure.html'),
   newTrip:()=>location.assign('./secure.html?new=1'),
   close:closeSheet,
   set:()=>{S.deletedOpen=false;openSettings()},
   listPhotoManager:openListPhotoManager,
-  manageTripPhotos:openTripListPhotos,
+  manageTripPhotos:id=>secureId(id)?securePhotoManager(id):openTripListPhotos(id),
   deleteSelectedListPhotos:(_value,button)=>deleteSelectedListPhotos(button),
   hv:v=>{S.hv=v;S.fmap=null;render()},
   fadd:openFootAdd,
@@ -2133,6 +2260,7 @@ const act={
     finally{if(S.deletingTrip===trip.id)S.deletingTrip=null}
   },
   restoreId:async id=>{
+    if(secureId(id))return restoreSecureHidden(id);
     try{await updateDoc(doc(db,'trips',id),{deleted:false});if(S.info[id])S.info[id]={...S.info[id],deleted:false};toast('已復原');render()}
     catch(e){toast('復原失敗：'+(e.code||e.message))}
   },

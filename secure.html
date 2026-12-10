@@ -141,14 +141,21 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signInAnonymously,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {getFirestore,Timestamp,doc,getDoc,getDocFromServer,setDoc,addDoc,updateDoc,deleteDoc,collection,onSnapshot,query,orderBy,serverTimestamp,arrayUnion,getDocs,getDocsFromServer,where,increment,runTransaction,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-const app=initializeApp({
+const liveConfig={
   apiKey:"AIzaSyDuy_r37AhVRdNtbwjtIIROgaukOgpW5-Y",
   authDomain:"travelledger-8ecf8.firebaseapp.com",
   projectId:"travelledger-8ecf8",
   storageBucket:"travelledger-8ecf8.firebasestorage.app",
   messagingSenderId:"365200427932",
   appId:"1:365200427932:web:74d5e8bf6e2fb122da1659"
-},'travel-secure-v1');
+};
+const primaryApp=initializeApp(liveConfig), deviceApp=initializeApp(liveConfig,'travel-secure-v1');
+const primaryAuth=getAuth(primaryApp), deviceAuth=getAuth(deviceApp);
+await Promise.all([primaryAuth.authStateReady(),deviceAuth.authStateReady()]);
+const requested=new URLSearchParams(location.search);
+const primaryMode=requested.get('new')==='1'||requested.get('account')==='primary'
+  ||(requested.get('account')!=='device'&&!deviceAuth.currentUser&&!!primaryAuth.currentUser);
+const app=primaryMode?primaryApp:deviceApp;
 const auth=getAuth(app), db=getFirestore(app);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -211,8 +218,9 @@ function routeAccess(){
   const q=new URLSearchParams(location.search);
   if(q.has('view'))return publicRoute(q.get('view'));
   if(q.has('join'))return openTrip(q.get('t'),false,'plan',null,q.get('join'));
-  if(q.has('t'))return openTrip(q.get('t'),false,history.state?.tab,history.state?.day);
+  if(q.has('t'))return openTrip(q.get('t'),false,q.get('tab')==='exp'?'exp':history.state?.tab,q.get('day')||history.state?.day);
   goHome(false);
+  if(q.get('new')!=='1'&&!q.has('t')){location.replace('./');return;}
   if(q.get('new')==='1'&&S.authReady){
     if(S.user&&!S.user.isAnonymous)newTripSheet();
     else sheet('<h3>新增旅程</h3><p class="sub">建立者先用 Google 登入一次。旅伴收到邀請後，不用登入 Google。</p><div class="btns"><button data-a="login">用 Google 登入</button></div>');
@@ -288,7 +296,7 @@ function openTrip(id,push=true,tab='plan',day=null,join=null){
   Object.assign(S,{tid:id,trip:null,me:null,exps:[],stops:[],bk:[],slists:[],plists:null});
   access.token=TOKEN.test(join??'')?join:null;
   access.pending={id,tab,day,join};
-  if(push)try{history.pushState({tab,day},'',(new URL(makeUrl(join?{t:id,join}:{t:id}))).search)}catch{}
+  if(push)try{history.pushState({tab,day},'',(new URL(makeUrl(join?{t:id,join}:{t:id,account:primaryMode?'primary':'device'}))).search)}catch{}
   render();
   if(!S.authReady)return;
   if(!S.user){if(!access.token)access.error='只有已核准的旅伴能進入。請向建立者索取邀請。';render();return;}
@@ -440,15 +448,16 @@ onAuthStateChanged(auth,u=>{
 
 /* ---------- open / leave trip ---------- */
 function watchAuthorizedTrip(id,push,tab,day,sid,seq){
+  let showPhotos=new URLSearchParams(location.search).get('photos')==='1';
   S.u2&&S.u2();S.u3&&S.u3();S.u4&&S.u4();S.u5&&S.u5();S.u6&&S.u6();S.u7&&S.u7();
   Object.assign(S,{tid:id,trip:null,exps:[],expensesLoaded:false,stopsLoaded:false,stops:[],bk:[],slists:[],map:null,tab,day,todayShortcut:!!day,sm:ls('tl_settlement_mode_'+id)==='twd'?'twd':'orig',flt:'all',me:sid});
-  if(push)try{history.pushState({tab,day},'','?t='+id)}catch(e){}
+  if(push)try{history.pushState({tab,day},'',makeUrl({t:id,account:primaryMode?'primary':'device'}))}catch(e){}
   const fresh=d=>seq===access.seq&&!d.metadata?.fromCache;
   S.u2=onSnapshot(doc(db,'secureTrips',id),{includeMetadataChanges:true},d=>{
     if(!fresh(d))return;
     const data=d.data();
     if(!data||!data.members?.some(m=>m.id===sid&&!m.left))return accessBlock('這個旅伴身分已失效，請向建立者確認。');
-    S.trip={id,...data};S.me=sid;addTrip(id,S.trip.name);footRecord();render();
+    S.trip={id,...data};S.me=sid;addTrip(id,S.trip.name);footRecord();render();if(showPhotos&&owner()){showPhotos=false;openTripListPhotos(id);}
   },()=>{if(seq===access.seq)accessBlock('旅程無法開啟，或你已沒有存取權限。');});
   S.u5=onSnapshot(collection(db,'secureTrips',id,'lists'),{includeMetadataChanges:true},s=>{if(!fresh(s))return;S.slists=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.ts?.seconds||0)-(b.ts?.seconds||0));render()},()=>{});
   subPriv();
@@ -917,14 +926,7 @@ function historyByYear(trips){
   ).join('');
 }
 function home(){
-  const ts=allTrips().filter(t=>{const i=S.info[t.id];return !!i&&i!=='l'&&!i.deleted});
-  const history=ts.filter(t=>isArchived(S.info[t.id]));
-  const current=ts.filter(t=>!isArchived(S.info[t.id]));
-  const historySection=history.length?`<section class="trip-history"><button class="g" data-a="toggleHistory" aria-expanded="${!!S.historyOpen}">歷史旅程（${history.length}） <span aria-hidden="true">${S.historyOpen?'▴':'▾'}</span></button>${S.historyOpen?historyByYear(history):''}</section>`:'';
-  return `<header><h1>${ICON}<span class="br">旅遊記帳</span></h1><button class="g" data-a="set">設定</button>${loginBtn()}</header><main>
-  ${S.user?`<p class="sub">已登入：${esc(S.user.displayName||S.user.email||'旅伴裝置')}，旅程會跟著帳號走</p>`:`<p class="sub">登入後換手機也找得回旅程。朋友用邀請連結填名字，核准後就能參與，不用登入 Google。</p>`}
-  <div class="btns" style="margin:4px 0 10px"><button class="g" data-a="legacyHome">回舊版旅程</button></div>
-  ${homeTabs()}${S.hv=='foot'?footView():(current.length||!history.length?tripCards(current):'')+historySection+'<button class="fab" data-a="newTrip">＋ 新增旅程</button>'}</main>`;
+  return '<header><button class="g" data-a="home" aria-label="返回旅程清單">←</button><h1>旅遊記帳</h1></header><main></main>';
 }
 function lab(e){
   if(e.status!='done')return `<span class="badge">待補充</span>`;
@@ -2195,7 +2197,6 @@ const act={
     document.querySelectorAll('#sharePickList [data-share-index]').forEach(el=>{el.checked=mode==='all';});
     pickCount();
   },
-  legacyHome:()=>location.assign('./'),
   refreshAccess:routeAccess,
   sendJoin:async()=>{
     const name=$('#joinName')?.value.trim(),id=S.tid, code=access.token;
@@ -2286,7 +2287,7 @@ const act={
     }catch(e){toast('結清失敗：'+(e.code||e.message))}
     finally{S.settling=false;render()}
   },
-  home:()=>goHome(),
+  home:()=>location.assign('./'),
   newTrip:()=>{if(S.user&&!S.user.isAnonymous)return newTripSheet();try{history.pushState({},'',location.pathname+'?new=1');}catch{}return routeAccess();},
   close:closeSheet,
   set:()=>{S.deletedOpen=false;openSettings()},
@@ -2449,7 +2450,7 @@ const act={
   },
   leaveTrip:async()=>{
     if(!confirm('退出「'+S.trip.name+'」？\n只會從你的旅程清單移除，旅程和資料都還在，旅伴可以繼續使用。之後有連結隨時能再加入。'))return;
-    const id=S.tid;closeSheet();goHome();await dropFromList(id);render();toast('已退出');
+    const id=S.tid;closeSheet();await dropFromList(id);location.assign('./');
   },
   delTrip:async()=>{
     if(!owner())return toast('只有建立者可以隱藏旅程');
@@ -2461,7 +2462,7 @@ const act={
     S.deletingTrip=trip.id;
     try{
       await updateDoc(doc(db,'secureTrips',trip.id),{deleted:true});
-      if(S.tid===trip.id){closeSheet();goHome(true,trip)}
+      if(S.tid===trip.id){closeSheet();location.assign('./')}
       toast('已刪除，可在首頁設定中復原');
     }catch(e){toast('刪除失敗：'+(e.code||e.message))}
     finally{if(S.deletingTrip===trip.id)S.deletingTrip=null}
