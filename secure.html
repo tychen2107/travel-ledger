@@ -987,7 +987,7 @@ function footprintWorldView(model,print=false){
     point.x>=bounds[0]&&point.x<=bounds[0]+bounds[2]&&point.y>=bounds[1]&&point.y<=bounds[1]+bounds[3]);
   const markers=groupFootprintPins(candidates,bounds[2]);
   if(!print)S.visibleFootClusters=markers;
-  const pins=markers.map(({x,y,points},i)=>{
+  const pins=print?'':markers.map(({x,y,points},i)=>{
     const {code}=points[0],clustered=points.length>1;
     const labels=[...new Set(points.map(point=>countries.get(point.code)?.cn).filter(Boolean))];
     const title=clustered?`${points.length} 個相近標記${labels.length?'：'+labels.join('、'):''}`:(countries.get(code)?.cn||'');
@@ -1001,7 +1001,7 @@ function footprintWorldView(model,print=false){
     ${!S.fc&&model.yearTrips.some(t=>t.p.some(footHasLocation))?`<button class="g" data-a="footMapFocus">${S.footMapFocus||S.footCluster?'世界全圖':'放大足跡'}</button>`:''}
     <button class="g" data-a="openFootExport">匯出足跡</button></div></div>`}
     <svg viewBox="${bounds.join(' ')}" role="${print?'img':'group'}" aria-label="世界足跡地圖，已造訪地區以霧綠色標示">${regions}${pins}</svg>
-    <div class="foot-world-caption sub"><span>${footprintPinLegend()}去過的地方</span><span>地理資料：Natural Earth</span></div></section>`;
+    <div class="foot-world-caption sub"><span>${print?'<i class="foot-print-swatch" aria-hidden="true"></i>':footprintPinLegend()}去過的地方</span><span>地理資料：Natural Earth</span></div></section>`;
 }
 
 
@@ -1076,6 +1076,7 @@ function footprintPrintHtml(model){
     .foot-world path.visited{fill:#a8bba2}.foot-world path.selected{fill:#819d83;stroke:#526d59}
     .foot-world .foot-pin-count{fill:#fffaf1;font-size:6px;font-weight:800;text-anchor:middle}
     .foot-world-caption{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
+    .foot-print-swatch{display:inline-block;width:12px;height:10px;background:#a8bba2;border:1px solid #6d846d;border-radius:2px;margin-right:5px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
     
 .foot-world [data-a]{cursor:pointer}
 .foot-world .foot-world-pin .pin-outline{fill:#879f8c;stroke:#4b6357;stroke-width:.9;stroke-linejoin:round}
