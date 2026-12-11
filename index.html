@@ -70,7 +70,7 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 
 .foot-world{padding:12px;overflow:hidden}
 .foot-world-heading{margin:0 0 8px}
-.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:5 / 3;background:#dce7eb;border-radius:12px}
+.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:3 / 2;background:#dce7eb;border-radius:12px}
 .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
 .foot-world path.visited{fill:#a8bba2}
 .foot-world path.selected{fill:#819d83;stroke:#526d59;stroke-width:.8}
@@ -83,6 +83,19 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 .foot-world-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 .foot-world-actions .g{font-size:13px;padding:5px 8px}
 .foot-world-caption{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin-top:7px;font-size:12px}
+
+
+.foot-country+.foot-country{border-top:1px solid var(--bd);margin-top:10px;padding-top:8px}
+.foot-country h3{margin:4px 0 6px;font-size:18px;font-weight:800;letter-spacing:.025em}
+.foot-country .foot-place,.foot-country .foot-trip{margin-left:15px;font-size:15px}
+.foot-country .foot-trip li{font-size:14px}
+.foot-place,.foot-trip{padding:7px 0;border-bottom:1px solid var(--bd)}
+.foot-place:last-child,.foot-trip:last-child{border-bottom:0}
+.foot-place .d{flex:none;padding:4px 10px;font-size:13px}
+.foot-trip summary{cursor:pointer}
+.foot-trip summary .sub{float:right;margin-left:8px}
+.foot-trip ul{padding-left:23px;margin:6px 0}
+.foot-note{white-space:pre-wrap;overflow-wrap:anywhere}
 
 #fmap{height:min(48vh,400px);border-radius:18px;position:relative;isolation:isolate;overflow:hidden}
 #map2{height:min(62vh,520px);border-radius:20px;position:relative;isolation:isolate;overflow:hidden}
@@ -151,7 +164,7 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <div id="toast"></div>
 <input type="file" id="backup-files" accept=".json,application/json" multiple hidden>
 <input type="file" id="phf" accept="image/*" multiple hidden>
-<script src="./footprint-world.js"></script>
+<script src="./footprint-world-v22.js"></script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
@@ -726,7 +739,7 @@ function footprintWorldView(model,print=false){
   for(const trip of model.yearTrips)for(const p of trip.p){
     if(!footHasLocation(p))continue;
     const code=countries.has(p.cc)?p.cc:'';
-    const point={x:(p.lo+180)*2,y:(90-p.la)*2.4,code};
+    const point={x:(p.lo+180)*2,y:(90-p.la)*(8/3),code};
     if(code){
       if(!dotsByCountry.has(code))dotsByCountry.set(code,point);
     }else dots.push(point);
@@ -734,14 +747,14 @@ function footprintWorldView(model,print=false){
   const focus=S.fc?model.yearTrips.flatMap(trip=>trip.p.filter(p=>p.cc===S.fc)):
     (S.footMapFocus||model.fy!=='all'&&countries.size<=1)?model.yearTrips.flatMap(trip=>trip.p):[];
   const located=focus.filter(footHasLocation);
-  let bounds=[0,0,720,432];
+  let bounds=[0,0,720,480];
   if(located.length){
-    const xs=located.map(p=>(p.lo+180)*2),ys=located.map(p=>(90-p.la)*2.4);
+    const xs=located.map(p=>(p.lo+180)*2),ys=located.map(p=>(90-p.la)*(8/3));
     const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
-    const width=Math.min(720,Math.max(56,(maxX-minX)*1.3,(maxY-minY)*2.2));
-    const height=width*.6;
+    const width=Math.min(720,Math.max(56,(maxX-minX)*1.18,(maxY-minY)*1.85));
+    const height=width*(2/3);
     bounds=[Math.max(0,Math.min(720-width,(maxX+minX-width)/2)),
-      Math.max(0,Math.min(432-height,(maxY+minY-height)/2)),width,height];
+      Math.max(0,Math.min(480-height,(maxY+minY-height)/2)),width,height];
   }
   const regionClass=code=>countries.has(code)?(S.fc===code?'visited selected':'visited'):'';
   const attrs=code=>!print&&countries.has(code)?` data-a="fcountry" data-v="${esc(code)}"`:'';
@@ -758,12 +771,45 @@ function footprintWorldView(model,print=false){
 }
 
 
+function footprintCountryGroups(trips){
+  const groups=new Map();
+  for(const trip of trips){
+    for(const p of trip.p){
+      const code=typeof p.cc==='string'&&/^[a-z]{2}$/.test(p.cc)?p.cc:'';
+      if(!groups.has(code))groups.set(code,{code,name:code?(p.cn||code.toUpperCase()):'其他地點',entries:[],tripEntries:new Map()});
+      const group=groups.get(code);
+      if(trip.id==='manual'){
+        group.entries.push({place:p});
+      }else{
+        if(!group.tripEntries.has(trip.id)){
+          const entry={id:trip.id,name:trip.n,points:[]};
+          group.entries.push(entry);group.tripEntries.set(trip.id,entry);
+        }
+        group.tripEntries.get(trip.id).points.push(p);
+      }
+    }
+  }
+  return [...groups.values()].sort((a,b)=>Number(!a.code)-Number(!b.code)||a.name.localeCompare(b.name,'zh-Hant'));
+}
+function footprintPlaceText(p){
+  return `<b>${esc(p.n)}</b>${p.d?` <span class="sub">${esc(p.d)}</span>`:''}${p.note?`<div class="sub foot-note">${esc(p.note)}</div>`:''}`;
+}
+function footprintList(trips){
+  return footprintCountryGroups(trips).map(group=>`<section class="foot-country"><h3>${group.code?flag(group.code)+' ':''}${esc(group.name)}</h3>
+    ${group.entries.map(entry=>entry.place?`<div class="row foot-place"><div>${footprintPlaceText(entry.place)}</div>
+      <button class="d" data-a="fdel" data-v="${esc(entry.place.id)}">刪除</button></div>`:`<details class="foot-trip">
+      <summary><b>${esc(entry.name)}</b><span class="sub">${entry.points.length} 個景點</span></summary>
+      <ul>${entry.points.map(p=>`<li>${footprintPlaceText(p)}</li>`).join('')}</ul></details>`).join('')}
+  </section>`).join('');
+}
+
 function footprintPrintHtml(model){
   const countries=footprintCountries(model.view);
   const selection=[model.fy==='all'?'全部年份':model.fy+' 年',S.fc?model.countries.find(c=>c.cc===S.fc)?.cn:''].filter(Boolean).join(' · ');
   const map=footprintWorldView({...model,yearTrips:model.view,countries},true);
-  const trips=model.view.map(t=>`<section class="print-trip"><h2>${esc(t.id==='manual'?'手動新增的足跡':t.n)}</h2><ul>${t.p.map(p=>
-    `<li><b>${esc(p.n)}</b>${p.d?` <span class="sub">${esc(p.d)}</span>`:''}${p.note?`<p>${esc(p.note)}</p>`:''}</li>`).join('')}</ul></section>`).join('');
+  const trips=footprintCountryGroups(model.view).map(group=>`<section class="print-trip"><h2>${esc(group.name)}</h2><ul>
+    ${group.entries.map(entry=>entry.place?`<li>${footprintPlaceText(entry.place)}</li>`:`<li><b>${esc(entry.name)}</b>
+      <ul>${entry.points.map(p=>`<li>${footprintPlaceText(p)}</li>`).join('')}</ul></li>`).join('')}</ul></section>`).join('');
   return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>我的世界足跡 · ${esc(selection)}</title><style>
     @page{size:A4;margin:14mm}
     *{box-sizing:border-box}
@@ -784,7 +830,7 @@ function footprintPrintHtml(model){
 .foot-world-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 .foot-world-actions .g{font-size:13px;padding:5px 8px}
 
-    .print-trip{margin-top:12px}.print-trip ul{margin:4px 0;padding-left:22px}.print-trip li{padding:2px 0;break-inside:avoid}.print-trip p{margin:2px 0;white-space:pre-wrap}
+    .print-trip{margin-top:12px}.print-trip ul{margin:4px 0;padding-left:22px}.print-trip li{padding:2px 0;break-inside:avoid}.print-trip .foot-note{margin:2px 0;white-space:pre-wrap}
     button{font:inherit;background:#fff;border:1px solid #889686;border-radius:20px;padding:6px 12px;margin-bottom:12px}
     @media print{body{background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:0}button{display:none}}
   </style></head><body><main><button onclick="window.print()">列印／存成 PDF</button><h1>我的世界足跡</h1>
@@ -817,12 +863,9 @@ function footView(){
   const chip=(k,t)=>`<button class="${m.fy==k?'':'g'}" data-a="fyear" data-v="${k}">${t}</button>`;
   const title=([[20,'世界公民'],[10,'環遊達人'],[5,'小小旅行家'],[3,'旅行新手'],[1,'起步旅人']].find(t=>N>=t[0])||[0,'還沒出發'])[1],next=[1,3,5,10,20,30,50].find(x=>x>N);
   const ach=`<div class="card"><div class="row" style="margin:0"><b style="font-size:20px">${m.fy==='all'?'累積去過':m.fy+' 年走過'} ${N} 個國家／地區</b><span class="pill">${title}</span></div>${N?`<div style="margin-top:8px">${m.countries.map(c=>`<button class="${S.fc==c.cc?'':'g'}" style="padding:4px 12px;margin:3px 4px 3px 0;font-size:15px" data-a="fcountry" data-v="${c.cc}">${flag(c.cc)} ${esc(c.cn)} · ${c.n}</button>`).join('')}</div>${next?`<div class="sub" style="margin-top:6px">再 ${next-N} 個就達成 ${next} 個國家／地區！</div>`:''}`:'<div class="sub" style="margin-top:6px">在行程裡勾「我去過了」，或按右下角「＋」新增以前去過的地方，就會開始累積。</div>'}${m.pending?`<div class="sub" style="margin-top:6px">還有 ${m.pending} 個地方正在查是哪個國家…</div>`:''}</div>`;
-  const man=m.view.find(t=>t.id==='manual')?.p||[];
   const body=m.view.length?`${(!window.footprintWorldShapes||S.fc||S.ft)&&m.view.some(t=>t.p.some(footHasLocation))?'<div class="card" style="padding:8px"><div id="fmap"></div></div>':''}
-  <div class="card">${m.view.map(t=>`<button class="stp" style="width:100%;padding:6px 8px" data-a="ftrip" data-v="${t.id}"><div class="row" style="margin:0"><span><i class="dot" style="background:${m.ci(t.id)}"></i><b>${esc(t.n)}</b></span><span class="amt">${t.p.length} 個</span></div><div class="sub">${t.s?esc(fmtRange(t.s,null))+' · ':''}${esc(t.p.map(p=>p.n).join('、'))}</div></button>`).join('')}${S.ft?'<div class="sub" style="margin:4px 8px">再點一次可以回到全部</div>':''}</div>`
-  :`<div class="card sub">這個條件下沒有足跡。</div>`;
-  const mine=man.length?`<div class="card"><b>自己新增的足跡</b>${man.map(p=>`<div class="row" style="margin:6px 0 0"><div>${flag(p.cc)} ${esc(p.n)}${p.d?' · '+esc(p.d):''}${p.note?`<div class="sub">${esc(p.note)}</div>`:''}</div><button class="d" style="flex:none;padding:3px 12px;font-size:14px" data-a="fdel" data-v="${p.id}">刪除</button></div>`).join('')}</div>`:'';
-  return `${m.years.length?`<div class="chips">${chip('all','全部年份')}${m.years.map(y=>chip(y,y)).join('')}</div>`:''}${footprintWorldView(m)}${ach}${body}${mine}
+  <div class="card">${footprintList(m.view)}</div>`:`<div class="card sub">這個條件下沒有足跡。</div>`;
+  return `${m.years.length?`<div class="chips">${chip('all','全部年份')}${m.years.map(y=>chip(y,y)).join('')}</div>`:''}${footprintWorldView(m)}${ach}${body}
   <div class="row" style="margin:6px 4px 0"><span class="sub" style="font-size:14px">打開旅程時會自動更新；${S.user?'登入中，換手機也看得到。':'登入後換手機也看得到。'}${S.fskip?' 有 '+S.fskip+' 趟沒選過「我是誰」，沒算進來。':''}</span><button class="g" style="flex:none;padding:6px 14px;font-size:15px" data-a="frefresh">更新全部</button></div><button class="fab" data-a="fadd">＋ 新增足跡</button>`;
 }
 const CITIES=[['台北','臺北','tw','臺灣',25.04,121.56],['新北','','tw','臺灣',25.01,121.46],['基隆','','tw','臺灣',25.13,121.74],['桃園','','tw','臺灣',24.99,121.30],['新竹','','tw','臺灣',24.81,120.97],['苗栗','','tw','臺灣',24.56,120.82],['台中','臺中','tw','臺灣',24.15,120.67],['彰化','','tw','臺灣',24.07,120.54],['南投','','tw','臺灣',23.91,120.69],['日月潭','南投','tw','臺灣',23.86,120.92],['嘉義','','tw','臺灣',23.48,120.45],['阿里山','嘉義','tw','臺灣',23.51,120.80],['台南','臺南','tw','臺灣',22.99,120.21],['高雄','','tw','臺灣',22.63,120.30],['屏東','','tw','臺灣',22.67,120.49],['墾丁','恆春','tw','臺灣',21.95,120.80],['宜蘭','','tw','臺灣',24.76,121.75],['花蓮','','tw','臺灣',23.98,121.60],['台東','臺東','tw','臺灣',22.76,121.14],['澎湖','','tw','臺灣',23.57,119.57],['金門','','tw','臺灣',24.45,118.38],['馬祖','連江','tw','臺灣',26.16,119.95],['東京','','jp','日本',35.68,139.69],['橫濱','','jp','日本',35.44,139.64],['箱根','','jp','日本',35.23,139.11],['熱海','','jp','日本',35.10,139.07],['日光','','jp','日本',36.75,139.60],['輕井澤','','jp','日本',36.35,138.63],['河口湖','富士山','jp','日本',35.50,138.77],['靜岡','','jp','日本',34.98,138.38],['名古屋','','jp','日本',35.18,136.91],['高山','飛驒高山','jp','日本',36.14,137.25],['白川鄉','','jp','日本',36.26,136.91],['金澤','','jp','日本',36.56,136.66],['新潟','','jp','日本',37.90,139.02],['大阪','','jp','日本',34.69,135.50],['京都','','jp','日本',35.01,135.77],['奈良','','jp','日本',34.69,135.80],['神戶','','jp','日本',34.69,135.20],['和歌山','','jp','日本',34.23,135.17],['廣島','','jp','日本',34.39,132.46],['岡山','','jp','日本',34.66,133.92],['高松','','jp','日本',34.34,134.05],['松山','','jp','日本',33.84,132.77],['福岡','','jp','日本',33.59,130.40],['長崎','','jp','日本',32.75,129.88],['熊本','','jp','日本',32.80,130.71],['別府','','jp','日本',33.28,131.49],['由布院','湯布院','jp','日本',33.27,131.36],['鹿兒島','','jp','日本',31.60,130.56],['沖繩','那霸','jp','日本',26.21,127.68],['石垣島','石垣','jp','日本',24.34,124.16],['宮古島','宮古','jp','日本',24.80,125.28],['仙台','','jp','日本',38.27,140.87],['青森','','jp','日本',40.82,140.74],['札幌','','jp','日本',43.06,141.35],['小樽','','jp','日本',43.19,140.99],['函館','','jp','日本',41.77,140.73],['旭川','','jp','日本',43.77,142.36],['首爾','','kr','南韓',37.57,126.98],['仁川','','kr','南韓',37.46,126.71],['釜山','','kr','南韓',35.18,129.08],['大邱','','kr','南韓',35.87,128.60],['慶州','','kr','南韓',35.85,129.22],['江陵','','kr','南韓',37.75,128.88],['全州','','kr','南韓',35.82,127.15],['濟州','濟州島','kr','南韓',33.50,126.53],['香港','','hk','香港',22.32,114.17],['澳門','','mo','澳門',22.20,113.55],['北京','','cn','中國',39.90,116.41],['上海','','cn','中國',31.23,121.47],['蘇州','','cn','中國',31.30,120.58],['杭州','','cn','中國',30.27,120.15],['南京','','cn','中國',32.06,118.80],['廈門','','cn','中國',24.48,118.09],['廣州','','cn','中國',23.13,113.26],['深圳','','cn','中國',22.54,114.06],['成都','','cn','中國',30.57,104.07],['重慶','','cn','中國',29.56,106.55],['西安','','cn','中國',34.34,108.94],['桂林','','cn','中國',25.27,110.29],['昆明','','cn','中國',25.04,102.71],['麗江','','cn','中國',26.87,100.23],['青島','','cn','中國',36.07,120.38],['哈爾濱','','cn','中國',45.80,126.53],['曼谷','','th','泰國',13.76,100.50],['清邁','','th','泰國',18.79,98.98],['普吉','普吉島','th','泰國',7.88,98.39],['芭達雅','','th','泰國',12.93,100.88],['新加坡','','sg','新加坡',1.35,103.82],['吉隆坡','','my','馬來西亞',3.14,101.69],['檳城','','my','馬來西亞',5.41,100.33],['亞庇','沙巴','my','馬來西亞',5.98,116.07],['胡志明市','西貢','vn','越南',10.82,106.63],['河內','','vn','越南',21.03,105.85],['峴港','','vn','越南',16.05,108.20],['會安','','vn','越南',15.88,108.34],['馬尼拉','','ph','菲律賓',14.60,120.98],['宿霧','','ph','菲律賓',10.32,123.89],['長灘島','','ph','菲律賓',11.97,121.92],['峇里島','巴里島','id','印尼',-8.41,115.19],['雅加達','','id','印尼',-6.21,106.85],['金邊','','kh','柬埔寨',11.56,104.93],['暹粒','吳哥窟','kh','柬埔寨',13.36,103.86],['永珍','','la','寮國',17.97,102.60],['龍坡邦','','la','寮國',19.89,102.13],['仰光','','mm','緬甸',16.84,96.17],['馬爾地夫','馬累','mv','馬爾地夫',4.18,73.51],['德里','','in','印度',28.61,77.21],['杜拜','','ae','阿拉伯聯合大公國',25.20,55.27],['伊斯坦堡','','tr','土耳其',41.01,28.98],['雪梨','','au','澳洲',-33.87,151.21],['墨爾本','','au','澳洲',-37.81,144.96],['布里斯本','','au','澳洲',-27.47,153.03],['奧克蘭','','nz','紐西蘭',-36.85,174.76],['皇后鎮','','nz','紐西蘭',-45.03,168.66],['倫敦','','gb','英國',51.51,-0.13],['巴黎','','fr','法國',48.86,2.35],['羅馬','','it','義大利',41.90,12.50],['米蘭','','it','義大利',45.46,9.19],['威尼斯','','it','義大利',45.44,12.32],['佛羅倫斯','翡冷翠','it','義大利',43.77,11.26],['巴塞隆納','','es','西班牙',41.39,2.17],['馬德里','','es','西班牙',40.42,-3.70],['里斯本','','pt','葡萄牙',38.72,-9.14],['阿姆斯特丹','','nl','荷蘭',52.37,4.90],['柏林','','de','德國',52.52,13.40],['慕尼黑','','de','德國',48.14,11.58],['法蘭克福','','de','德國',50.11,8.68],['維也納','','at','奧地利',48.21,16.37],['布拉格','','cz','捷克',50.08,14.44],['布達佩斯','','hu','匈牙利',47.50,19.04],['蘇黎世','','ch','瑞士',47.38,8.54],['琉森','','ch','瑞士',47.05,8.31],['因特拉肯','','ch','瑞士',46.69,7.86],['雅典','','gr','希臘',37.98,23.73],['哥本哈根','','dk','丹麥',55.68,12.57],['斯德哥爾摩','','se','瑞典',59.33,18.07],['奧斯陸','','no','挪威',59.91,10.75],['赫爾辛基','','fi','芬蘭',60.17,24.94],['雷克雅維克','','is','冰島',64.15,-21.94],['洛杉磯','','us','美國',34.05,-118.24],['舊金山','','us','美國',37.77,-122.42],['拉斯維加斯','','us','美國',36.17,-115.14],['西雅圖','','us','美國',47.61,-122.33],['芝加哥','','us','美國',41.88,-87.63],['紐約','','us','美國',40.71,-74.01],['檀香山','夏威夷','us','美國',21.31,-157.86],['關島','','gu','關島',13.44,144.79],['溫哥華','','ca','加拿大',49.28,-123.12],['多倫多','','ca','加拿大',43.65,-79.38]];
