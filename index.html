@@ -70,13 +70,18 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 
 .foot-world{padding:12px;overflow:hidden}
 .foot-world-heading{margin:0 0 8px}
-.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:2 / 1;background:#dce7eb;border-radius:12px}
+.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:5 / 3;background:#dce7eb;border-radius:12px}
 .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
 .foot-world path.visited{fill:#a8bba2}
 .foot-world path.selected{fill:#819d83;stroke:#526d59;stroke-width:.8}
+
 .foot-world [data-a]{cursor:pointer}
-.foot-world-pin{fill:#506e5b;stroke:#fff9ec;stroke-width:.75;vector-effect:non-scaling-stroke}
-.foot-world-pin.selected{fill:#355743}
+.foot-world .foot-world-pin .pin-outline{fill:#879f8c;stroke:#4b6357;stroke-width:.9;stroke-linejoin:round}
+.foot-world .foot-world-pin .pin-center{fill:#faf2de;stroke:#4b6357;stroke-width:.6}
+.foot-world .foot-world-pin.selected .pin-outline{fill:#5c806a;stroke:#304c3d}
+.foot-world .foot-world-legend-pin{display:inline-block;width:14px;height:19px;vertical-align:middle;background:transparent;border-radius:0;margin-right:4px}
+.foot-world-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.foot-world-actions .g{font-size:13px;padding:5px 8px}
 .foot-world-caption{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin-top:7px;font-size:12px}
 
 #fmap{height:min(48vh,400px);border-radius:18px;position:relative;isolation:isolate;overflow:hidden}
@@ -711,7 +716,9 @@ function footprintCountries(trips){
   }
   return [...groups.values()].sort((a,b)=>b.n-a.n);
 }
-function footprintWorldView(model){
+const footprintPinShape=`<path class="pin-outline" d="M.3 0C-1.1-2.6-7.3-8.9-7.1-13.1c.1-4.2 3-7.3 7.4-7.1 4 .2 7.2 2.6 7 7-.2 4.7-5.6 10.5-7 13.2Z"/><path class="pin-center" d="M2.9-13.4c-.1 1.7-1.4 2.9-3 2.9-1.8-.1-3-1.3-2.9-3 .1-1.7 1.5-2.9 3.1-2.8 1.7.1 2.9 1.3 2.8 2.9Z"/>`;
+const footprintPinLegend=()=>`<svg class="foot-world-legend-pin" viewBox="-9 -22 18 24" aria-hidden="true"><g class="foot-world-pin">${footprintPinShape}</g></svg>`;
+function footprintWorldView(model,print=false){
   const shapes=window.footprintWorldShapes;
   if(!shapes?.length)return '';
   const countries=new Map(model.countries.map(region=>[region.cc,region]));
@@ -719,30 +726,76 @@ function footprintWorldView(model){
   for(const trip of model.yearTrips)for(const p of trip.p){
     if(!footHasLocation(p))continue;
     const code=countries.has(p.cc)?p.cc:'';
-    const point={x:(p.lo+180)*2,y:(90-p.la)*2,code};
+    const point={x:(p.lo+180)*2,y:(90-p.la)*2.4,code};
     if(code){
       if(!dotsByCountry.has(code))dotsByCountry.set(code,point);
     }else dots.push(point);
   }
   const focus=S.fc?model.yearTrips.flatMap(trip=>trip.p.filter(p=>p.cc===S.fc)):
-    model.fy!=='all'&&countries.size<=1?model.yearTrips.flatMap(trip=>trip.p):[];
+    (S.footMapFocus||model.fy!=='all'&&countries.size<=1)?model.yearTrips.flatMap(trip=>trip.p):[];
   const located=focus.filter(footHasLocation);
-  let bounds=[0,0,720,360];
+  let bounds=[0,0,720,432];
   if(located.length){
-    const xs=located.map(p=>(p.lo+180)*2),ys=located.map(p=>(90-p.la)*2);
+    const xs=located.map(p=>(p.lo+180)*2),ys=located.map(p=>(90-p.la)*2.4);
     const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
-    const width=Math.min(720,Math.max(56,(maxX-minX)*1.3,(maxY-minY)*2.6));
-    const height=width/2;
+    const width=Math.min(720,Math.max(56,(maxX-minX)*1.3,(maxY-minY)*2.2));
+    const height=width*.6;
     bounds=[Math.max(0,Math.min(720-width,(maxX+minX-width)/2)),
-      Math.max(0,Math.min(360-height,(maxY+minY-height)/2)),width,height];
+      Math.max(0,Math.min(432-height,(maxY+minY-height)/2)),width,height];
   }
   const regionClass=code=>countries.has(code)?(S.fc===code?'visited selected':'visited'):'';
-  const attrs=code=>countries.has(code)?` data-a="fcountry" data-v="${esc(code)}"`:'';
+  const attrs=code=>!print&&countries.has(code)?` data-a="fcountry" data-v="${esc(code)}"`:'';
   const regions=shapes.map(([code,d])=>`<path d="${d}" fill-rule="evenodd" class="${regionClass(code)}"${attrs(code)}>${countries.has(code)?`<title>${esc(countries.get(code).cn)}</title>`:''}</path>`).join('');
-  const pins=[...dotsByCountry.values(),...dots].map(({x,y,code})=>`<circle cx="${x}" cy="${y}" r="${bounds[2]/170}" class="foot-world-pin ${regionClass(code)}"${attrs(code)}/>`).join('');
-  return `<section class="card foot-world"><div class="row foot-world-heading"><b>我的世界足跡</b>${S.fc?`<button class="g" data-a="fcountry" data-v="${esc(S.fc)}">看全部</button>`:''}</div>
+  const size=bounds[2]/420;
+  const pins=[...dotsByCountry.values(),...dots].map(({x,y,code})=>
+    `<g transform="translate(${x} ${y}) scale(${size})" class="foot-world-pin ${regionClass(code)}"${attrs(code)}>${footprintPinShape}</g>`).join('');
+  return `<section class="card foot-world">${print?'':`<div class="row foot-world-heading"><b>我的世界足跡</b><div class="foot-world-actions">
+    ${S.fc?`<button class="g" data-a="fcountry" data-v="${esc(S.fc)}">看全部</button>`:''}
+    ${!S.fc&&model.yearTrips.some(t=>t.p.some(footHasLocation))?`<button class="g" data-a="footMapFocus">${S.footMapFocus?'世界全圖':'放大足跡'}</button>`:''}
+    <button class="g" data-a="expFootPdf" ${model.total?'':'disabled'}>匯出 PDF</button></div></div>`}
     <svg viewBox="${bounds.join(' ')}" role="img" aria-label="世界足跡地圖，已造訪地區以霧綠色標示">${regions}${pins}</svg>
-    <div class="foot-world-caption sub"><span>● 去過的地方</span><span>地理資料：Natural Earth</span></div></section>`;
+    <div class="foot-world-caption sub"><span>${footprintPinLegend()}去過的地方</span><span>地理資料：Natural Earth</span></div></section>`;
+}
+
+
+function footprintPrintHtml(model){
+  const countries=footprintCountries(model.view);
+  const selection=[model.fy==='all'?'全部年份':model.fy+' 年',S.fc?model.countries.find(c=>c.cc===S.fc)?.cn:''].filter(Boolean).join(' · ');
+  const map=footprintWorldView({...model,yearTrips:model.view,countries},true);
+  const trips=model.view.map(t=>`<section class="print-trip"><h2>${esc(t.id==='manual'?'手動新增的足跡':t.n)}</h2><ul>${t.p.map(p=>
+    `<li><b>${esc(p.n)}</b>${p.d?` <span class="sub">${esc(p.d)}</span>`:''}${p.note?`<p>${esc(p.note)}</p>`:''}</li>`).join('')}</ul></section>`).join('');
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>我的世界足跡 · ${esc(selection)}</title><style>
+    @page{size:A4;margin:14mm}
+    *{box-sizing:border-box}
+    body{margin:0;color:#3f4d42;background:#f8f4e9;font:15px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+    main{max-width:850px;margin:auto;padding:16px}
+    h1{margin:0;font-size:28px}h2{font-size:17px;margin:0;padding:4px 0;border-bottom:1px solid #d8d1c2;break-after:avoid}
+    .stats{color:#526255;margin:3px 0 14px}.sub{color:#5e6960;font-size:12px}
+    .foot-world{padding:8px 0;break-inside:avoid}.foot-world svg{display:block;width:100%;height:auto;background:#dce7eb;border-radius:10px}
+    .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
+    .foot-world path.visited{fill:#a8bba2}.foot-world path.selected{fill:#819d83;stroke:#526d59}
+    .foot-world-caption{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
+    
+.foot-world [data-a]{cursor:pointer}
+.foot-world .foot-world-pin .pin-outline{fill:#879f8c;stroke:#4b6357;stroke-width:.9;stroke-linejoin:round}
+.foot-world .foot-world-pin .pin-center{fill:#faf2de;stroke:#4b6357;stroke-width:.6}
+.foot-world .foot-world-pin.selected .pin-outline{fill:#5c806a;stroke:#304c3d}
+.foot-world .foot-world-legend-pin{display:inline-block;width:14px;height:19px;vertical-align:middle;background:transparent;border-radius:0;margin-right:4px}
+.foot-world-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.foot-world-actions .g{font-size:13px;padding:5px 8px}
+
+    .print-trip{margin-top:12px}.print-trip ul{margin:4px 0;padding-left:22px}.print-trip li{padding:2px 0;break-inside:avoid}.print-trip p{margin:2px 0;white-space:pre-wrap}
+    button{font:inherit;background:#fff;border:1px solid #889686;border-radius:20px;padding:6px 12px;margin-bottom:12px}
+    @media print{body{background:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:0}button{display:none}}
+  </style></head><body><main><button onclick="window.print()">列印／存成 PDF</button><h1>我的世界足跡</h1>
+  <p class="stats">${esc(selection)}　｜　${countries.length} 個國家／地區 · ${model.total} 筆足跡</p>
+  ${map}${trips}</main></body></html>`;
+}
+function exportFootprintPdf(){
+  const model=footModel();
+  if(!model.total)return toast('這個篩選條件下沒有足跡');
+  if(!window.footprintWorldShapes?.length)return toast('地圖圖資還沒載入，請重新開啟足跡頁');
+  openPrintPage(footprintPrintHtml(model));
 }
 
 function footModel(){
@@ -2191,6 +2244,8 @@ const act={
   expPrint:expPrint,
   expJson:expJson,
   expFoot:expFoot,
+  expFootPdf:exportFootprintPdf,
+  footMapFocus:()=>{S.footMapFocus=!S.footMapFocus;render()},
   exportAllTrips,
   pickBackups:()=>$('#backup-files')?.click(),
   restoreSelected:(_value,button)=>restoreSelected(button),
