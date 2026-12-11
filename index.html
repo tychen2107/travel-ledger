@@ -106,6 +106,7 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 .foot-place:last-child,.foot-trip:last-child{border-bottom:0}
 .foot-place .d{flex:none;padding:4px 10px;font-size:13px}
 .foot-trip summary{cursor:pointer}
+.foot-trip-year{font-size:.9em;font-weight:400;margin-left:4px}
 .foot-trip summary .sub{float:right;margin-left:8px}
 .foot-trip ul{padding-left:12px;margin:6px 0;list-style:none}
 
@@ -765,11 +766,12 @@ function groupFootprintPins(points,width){
   }
   return clusters;
 }
+const footprintDateLabel=date=>String(date??'').replace(/^(\d{4})-(\d{2})-(\d{2})$/,'$1/$2/$3');
 function footTripStops(points){
   const years=new Set(points.map(p=>String(p.d||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y)));
   return points.map(p=>{
     const date=String(p.d||''),match=/^\d{4}-(\d{2})-(\d{2})$/.exec(date);
-    const label=match&&years.size===1?Number(match[1])+'/'+Number(match[2]):date;
+    const label=match&&years.size===1?match[1]+'/'+match[2]:footprintDateLabel(date);
     return `<li class="foot-stop"><div><b>${esc(p.n)}</b>${p.note?`<div class="sub foot-note">${esc(p.note)}</div>`:''}</div>
       ${date?`<time class="foot-stop-date" title="${esc(date)}">${esc(label)}</time>`:''}</li>`;
   }).join('');
@@ -841,7 +843,7 @@ function footprintCountryGroups(trips){
         group.entries.push({place:p});
       }else{
         if(!group.tripEntries.has(trip.id)){
-          const entry={id:trip.id,name:trip.n,points:[]};
+          const entry={id:trip.id,name:trip.n,start:trip.s,points:[]};
           group.entries.push(entry);group.tripEntries.set(trip.id,entry);
         }
         group.tripEntries.get(trip.id).points.push(p);
@@ -851,7 +853,7 @@ function footprintCountryGroups(trips){
   return [...groups.values()].sort((a,b)=>Number(!a.code)-Number(!b.code)||a.name.localeCompare(b.name,'zh-Hant'));
 }
 function footprintPlaceText(p){
-  return `<b>${esc(p.n)}</b>${p.d?` <span class="sub">${esc(p.d)}</span>`:''}${p.note?`<div class="sub foot-note">${esc(p.note)}</div>`:''}`;
+  return `<b>${esc(p.n)}</b>${p.d?` <span class="sub">${esc(footprintDateLabel(p.d))}</span>`:''}${p.note?`<div class="sub foot-note">${esc(p.note)}</div>`:''}`;
 }
 
 function openFootprintEditor(id){
@@ -870,10 +872,14 @@ function saveFootprintNote(id,note){
   return true;
 }
 
+function footTripYears(entry){
+  const years=[...new Set(entry.points.map(p=>footprintYear(p,{s:entry.start})).filter(year=>/^\d{4}$/.test(year)))].sort();
+  return years.length?`<span class="foot-trip-year">${years.join(' • ')}</span>`:'';
+}
 function footprintList(trips){
   return footprintCountryGroups(trips).map(group=>`<section class="foot-country"><h3>${group.code?flag(group.code)+' ':''}${esc(group.name)} <small class="sub">${group.entries.reduce((total,entry)=>total+(entry.place?1:entry.points.length),0)} 筆</small></h3>
-    ${group.entries.map(entry=>entry.place?`<button class="stp foot-place" data-a="editFootPlace" data-v="${esc(entry.place.id)}"><span class="foot-place-name"><b>${esc(entry.place.n)}</b></span>${entry.place.d?`<span class="sub">${esc(entry.place.d)}</span>`:''}<span class="foot-place-arrow" aria-hidden="true">›</span></button>`:`<details class="foot-trip">
-      <summary><b>${esc(entry.name)}</b><span class="sub">${entry.points.length} 個景點</span></summary>
+    ${group.entries.map(entry=>entry.place?`<button class="stp foot-place" data-a="editFootPlace" data-v="${esc(entry.place.id)}"><span class="foot-place-name"><b>${esc(entry.place.n)}</b></span>${entry.place.d?`<span class="sub">${esc(footprintDateLabel(entry.place.d))}</span>`:''}<span class="foot-place-arrow" aria-hidden="true">›</span></button>`:`<details class="foot-trip">
+      <summary><b>${esc(entry.name)}</b> ${footTripYears(entry)}<span class="sub">${entry.points.length} 個景點</span></summary>
       <ul>${footTripStops(entry.points)}</ul></details>`).join('')}
   </section>`).join('');
 }
@@ -992,7 +998,7 @@ async function initFoot(){
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,noWrap:true,attribution:'© OpenStreetMap'}).addTo(map);
   m.view.forEach(t=>t.p.filter(footHasLocation).forEach(p=>{
     pts.push([p.la,p.lo]);
-    L.marker([p.la,p.lo],{icon:L.divIcon({className:'',html:`<div class="pin" style="background:${m.ci(t.id)};width:22px;height:22px;border-width:2px"></div>`,iconSize:[22,22],iconAnchor:[11,11]})}).addTo(map).bindPopup(`<b>${esc(p.n)}</b><br>${esc(t.n)}${p.d?'　'+esc(/^\d{4}-/.test(p.d)?md(p.d):p.d):''}`);
+    L.marker([p.la,p.lo],{icon:L.divIcon({className:'',html:`<div class="pin" style="background:${m.ci(t.id)};width:22px;height:22px;border-width:2px"></div>`,iconSize:[22,22],iconAnchor:[11,11]})}).addTo(map).bindPopup(`<b>${esc(p.n)}</b><br>${esc(t.n)}${p.d?'　'+esc(footprintDateLabel(p.d)):''}`);
   }));
   if(pts.length)map.fitBounds(pts,{padding:[30,30],maxZoom:12});else map.setView([30,125],3);
   S.fmap=map;
