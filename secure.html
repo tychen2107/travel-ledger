@@ -188,6 +188,7 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <input type="file" id="backup-files" accept=".json,application/json" multiple hidden>
 <input type="file" id="phf" accept="image/*" multiple hidden>
 <script src="./footprint-world-v27.js"></script>
+<script src="./footprint-opencc-v1.js"></script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signInAnonymously,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
@@ -877,6 +878,42 @@ async function footResolve(){
     if(changed){footSave(c);if(!S.tid&&S.hv=='foot')render()}
   }finally{resolving=false}
 }
+
+let footprintConverter;
+const footprintCountryNames=typeof Intl.DisplayNames==='function'?new Intl.DisplayNames(['zh-TW'],{type:'region',fallback:'none'}):null;
+function footprintTraditional(text){
+  if(typeof text!=='string'||!/[\u3400-\u9fff]/.test(text))return text||'';
+  if(!footprintConverter&&window.OpenCC)footprintConverter=window.OpenCC.Converter({from:'cn',to:'tw'});
+  return footprintConverter?footprintConverter(text):text;
+}
+function footprintPlaceName(text){
+  const labels=String(text||'').split(/[;；]/).map(part=>{
+    const name=footprintTraditional(part.trim());
+    return /^(brussels|bruxelles|brussel|布魯塞爾)$/i.test(name)?'布魯塞爾':name;
+  }).filter(Boolean);
+  return [...new Set(labels)].join('；');
+}
+function footprintCountryName(code,fallback){
+  const key=String(code||'').toUpperCase();
+  if(/^[A-Z]{2}$/.test(key)){
+    const name=footprintCountryNames?.of(key);
+    if(name)return name;
+  }
+  return footprintPlaceName(fallback)||(/^[A-Z]{2}$/.test(key)?key:'');
+}
+function footprintDisplayPoint(point,manual=false){
+  return {...point,cn:footprintCountryName(point.cc,point.cn),n:footprintPlaceName(point.n),
+    ...(manual&&point.city?{city:footprintPlaceName(point.city)}:{})};
+}
+function footprintSearchLabel(result){
+  const address=result.address||{},country=footprintCountryName(address.country_code,address.country);
+  const expected=footprintPlaceName(address.country);
+  const parts=String(result.display_name||'').split(',').map(footprintPlaceName).filter(Boolean);
+  const label=parts.filter(part=>part!==expected&&part!==country);
+  if(country)label.push(country);
+  return [...new Set(label)].join('、');
+}
+
 function footprintYear(p,trip){return String(p.d||trip.s||'').slice(0,4)}
 function footprintCountries(trips){
   const groups=new Map();
@@ -995,7 +1032,7 @@ function footprintPlaceText(p){
 function openFootprintEditor(id){
   const p=footCache().manual?.p?.find(p=>p.id===id);
   if(!p)return;
-  sheet(`<h3>${esc(p.n)}</h3><label for="foot-edit-note">備註</label><textarea id="foot-edit-note" rows="3">${esc(p.note||'')}</textarea>
+  sheet(`<h3>${esc(footprintPlaceName(p.n))}</h3><label for="foot-edit-note">備註</label><textarea id="foot-edit-note" rows="3">${esc(p.note||'')}</textarea>
     <div class="btns"><button class="d" data-a="fdel" data-v="${esc(id)}">刪除</button>
     <button class="g" data-a="close">取消</button><button data-a="saveFootNote" data-v="${esc(id)}">儲存修改</button></div>`);
 }
@@ -1071,7 +1108,7 @@ function exportFootprintPdf(){
 }
 
 function footModel(){
-  const c=footCache(),trips=Object.entries(c).map(([id,v])=>({id,...v})).filter(t=>t.p&&t.p.length).sort((a,b)=>(a.s||'').localeCompare(b.s||''));
+  const c=footCache(),trips=Object.entries(c).map(([id,v])=>({id,...v,n:footprintPlaceName(v.n),p:(v.p||[]).map(p=>footprintDisplayPoint(p,id==='manual'))})).filter(t=>t.p&&t.p.length).sort((a,b)=>(a.s||'').localeCompare(b.s||''));
   const pending=trips.reduce((sum,t)=>sum+t.p.filter(p=>!p.cc&&footHasLocation(p)).length,0);
   const years=[...new Set(trips.flatMap(t=>t.p.map(p=>footprintYear(p,t))).filter(y=>/^\d{4}$/.test(y)))].sort().reverse();
   const fy=years.includes(S.fy)?S.fy:'all';
@@ -1109,10 +1146,10 @@ function footView(){
   return `${m.years.length?`<div class="chips">${chip('all','全部年份')}${m.years.map(y=>chip(y,y)).join('')}</div>`:''}${footprintCollectionCard(m.trips)}${footprintWorldView(m)||'<div class="card"><button class="g" data-a="openFootExport">匯出足跡</button></div>'}${body}
   <div class="row" style="margin:6px 4px 0"><span class="sub" style="font-size:14px">打開旅程時會自動更新；${S.user?'登入中，換手機也看得到。':'登入後換手機也看得到。'}${S.fskip?' 有 '+S.fskip+' 趟沒選過「我是誰」，沒算進來。':''}</span><button class="g" style="flex:none;padding:6px 14px;font-size:15px" data-a="frefresh">更新全部</button></div><button class="fab" data-a="fadd">＋ 新增足跡</button>`;
 }
-const CITIES=[['台北','臺北','tw','臺灣',25.04,121.56],['新北','','tw','臺灣',25.01,121.46],['基隆','','tw','臺灣',25.13,121.74],['桃園','','tw','臺灣',24.99,121.30],['新竹','','tw','臺灣',24.81,120.97],['苗栗','','tw','臺灣',24.56,120.82],['台中','臺中','tw','臺灣',24.15,120.67],['彰化','','tw','臺灣',24.07,120.54],['南投','','tw','臺灣',23.91,120.69],['日月潭','南投','tw','臺灣',23.86,120.92],['嘉義','','tw','臺灣',23.48,120.45],['阿里山','嘉義','tw','臺灣',23.51,120.80],['台南','臺南','tw','臺灣',22.99,120.21],['高雄','','tw','臺灣',22.63,120.30],['屏東','','tw','臺灣',22.67,120.49],['墾丁','恆春','tw','臺灣',21.95,120.80],['宜蘭','','tw','臺灣',24.76,121.75],['花蓮','','tw','臺灣',23.98,121.60],['台東','臺東','tw','臺灣',22.76,121.14],['澎湖','','tw','臺灣',23.57,119.57],['金門','','tw','臺灣',24.45,118.38],['馬祖','連江','tw','臺灣',26.16,119.95],['東京','','jp','日本',35.68,139.69],['橫濱','','jp','日本',35.44,139.64],['箱根','','jp','日本',35.23,139.11],['熱海','','jp','日本',35.10,139.07],['日光','','jp','日本',36.75,139.60],['輕井澤','','jp','日本',36.35,138.63],['河口湖','富士山','jp','日本',35.50,138.77],['靜岡','','jp','日本',34.98,138.38],['名古屋','','jp','日本',35.18,136.91],['高山','飛驒高山','jp','日本',36.14,137.25],['白川鄉','','jp','日本',36.26,136.91],['金澤','','jp','日本',36.56,136.66],['新潟','','jp','日本',37.90,139.02],['大阪','','jp','日本',34.69,135.50],['京都','','jp','日本',35.01,135.77],['奈良','','jp','日本',34.69,135.80],['神戶','','jp','日本',34.69,135.20],['和歌山','','jp','日本',34.23,135.17],['廣島','','jp','日本',34.39,132.46],['岡山','','jp','日本',34.66,133.92],['高松','','jp','日本',34.34,134.05],['松山','','jp','日本',33.84,132.77],['福岡','','jp','日本',33.59,130.40],['長崎','','jp','日本',32.75,129.88],['熊本','','jp','日本',32.80,130.71],['別府','','jp','日本',33.28,131.49],['由布院','湯布院','jp','日本',33.27,131.36],['鹿兒島','','jp','日本',31.60,130.56],['沖繩','那霸','jp','日本',26.21,127.68],['石垣島','石垣','jp','日本',24.34,124.16],['宮古島','宮古','jp','日本',24.80,125.28],['仙台','','jp','日本',38.27,140.87],['青森','','jp','日本',40.82,140.74],['札幌','','jp','日本',43.06,141.35],['小樽','','jp','日本',43.19,140.99],['函館','','jp','日本',41.77,140.73],['旭川','','jp','日本',43.77,142.36],['首爾','','kr','南韓',37.57,126.98],['仁川','','kr','南韓',37.46,126.71],['釜山','','kr','南韓',35.18,129.08],['大邱','','kr','南韓',35.87,128.60],['慶州','','kr','南韓',35.85,129.22],['江陵','','kr','南韓',37.75,128.88],['全州','','kr','南韓',35.82,127.15],['濟州','濟州島','kr','南韓',33.50,126.53],['香港','','hk','香港',22.32,114.17],['澳門','','mo','澳門',22.20,113.55],['北京','','cn','中國',39.90,116.41],['上海','','cn','中國',31.23,121.47],['蘇州','','cn','中國',31.30,120.58],['杭州','','cn','中國',30.27,120.15],['南京','','cn','中國',32.06,118.80],['廈門','','cn','中國',24.48,118.09],['廣州','','cn','中國',23.13,113.26],['深圳','','cn','中國',22.54,114.06],['成都','','cn','中國',30.57,104.07],['重慶','','cn','中國',29.56,106.55],['西安','','cn','中國',34.34,108.94],['桂林','','cn','中國',25.27,110.29],['昆明','','cn','中國',25.04,102.71],['麗江','','cn','中國',26.87,100.23],['青島','','cn','中國',36.07,120.38],['哈爾濱','','cn','中國',45.80,126.53],['曼谷','','th','泰國',13.76,100.50],['清邁','','th','泰國',18.79,98.98],['普吉','普吉島','th','泰國',7.88,98.39],['芭達雅','','th','泰國',12.93,100.88],['新加坡','','sg','新加坡',1.35,103.82],['吉隆坡','','my','馬來西亞',3.14,101.69],['檳城','','my','馬來西亞',5.41,100.33],['亞庇','沙巴','my','馬來西亞',5.98,116.07],['胡志明市','西貢','vn','越南',10.82,106.63],['河內','','vn','越南',21.03,105.85],['峴港','','vn','越南',16.05,108.20],['會安','','vn','越南',15.88,108.34],['馬尼拉','','ph','菲律賓',14.60,120.98],['宿霧','','ph','菲律賓',10.32,123.89],['長灘島','','ph','菲律賓',11.97,121.92],['峇里島','巴里島','id','印尼',-8.41,115.19],['雅加達','','id','印尼',-6.21,106.85],['金邊','','kh','柬埔寨',11.56,104.93],['暹粒','吳哥窟','kh','柬埔寨',13.36,103.86],['永珍','','la','寮國',17.97,102.60],['龍坡邦','','la','寮國',19.89,102.13],['仰光','','mm','緬甸',16.84,96.17],['馬爾地夫','馬累','mv','馬爾地夫',4.18,73.51],['德里','','in','印度',28.61,77.21],['杜拜','','ae','阿拉伯聯合大公國',25.20,55.27],['伊斯坦堡','','tr','土耳其',41.01,28.98],['雪梨','','au','澳洲',-33.87,151.21],['墨爾本','','au','澳洲',-37.81,144.96],['布里斯本','','au','澳洲',-27.47,153.03],['奧克蘭','','nz','紐西蘭',-36.85,174.76],['皇后鎮','','nz','紐西蘭',-45.03,168.66],['倫敦','','gb','英國',51.51,-0.13],['巴黎','','fr','法國',48.86,2.35],['羅馬','','it','義大利',41.90,12.50],['米蘭','','it','義大利',45.46,9.19],['威尼斯','','it','義大利',45.44,12.32],['佛羅倫斯','翡冷翠','it','義大利',43.77,11.26],['巴塞隆納','','es','西班牙',41.39,2.17],['馬德里','','es','西班牙',40.42,-3.70],['里斯本','','pt','葡萄牙',38.72,-9.14],['阿姆斯特丹','','nl','荷蘭',52.37,4.90],['柏林','','de','德國',52.52,13.40],['慕尼黑','','de','德國',48.14,11.58],['法蘭克福','','de','德國',50.11,8.68],['維也納','','at','奧地利',48.21,16.37],['布拉格','','cz','捷克',50.08,14.44],['布達佩斯','','hu','匈牙利',47.50,19.04],['蘇黎世','','ch','瑞士',47.38,8.54],['琉森','','ch','瑞士',47.05,8.31],['因特拉肯','','ch','瑞士',46.69,7.86],['雅典','','gr','希臘',37.98,23.73],['哥本哈根','','dk','丹麥',55.68,12.57],['斯德哥爾摩','','se','瑞典',59.33,18.07],['奧斯陸','','no','挪威',59.91,10.75],['赫爾辛基','','fi','芬蘭',60.17,24.94],['雷克雅維克','','is','冰島',64.15,-21.94],['洛杉磯','','us','美國',34.05,-118.24],['舊金山','','us','美國',37.77,-122.42],['拉斯維加斯','','us','美國',36.17,-115.14],['西雅圖','','us','美國',47.61,-122.33],['芝加哥','','us','美國',41.88,-87.63],['紐約','','us','美國',40.71,-74.01],['檀香山','夏威夷','us','美國',21.31,-157.86],['關島','','gu','關島',13.44,144.79],['溫哥華','','ca','加拿大',49.28,-123.12],['多倫多','','ca','加拿大',43.65,-79.38]];
+const CITIES=[['布魯塞爾','布鲁塞尔,Brussels,Bruxelles,Brussel','be','比利時',50.85,4.35],['台北','臺北','tw','臺灣',25.04,121.56],['新北','','tw','臺灣',25.01,121.46],['基隆','','tw','臺灣',25.13,121.74],['桃園','','tw','臺灣',24.99,121.30],['新竹','','tw','臺灣',24.81,120.97],['苗栗','','tw','臺灣',24.56,120.82],['台中','臺中','tw','臺灣',24.15,120.67],['彰化','','tw','臺灣',24.07,120.54],['南投','','tw','臺灣',23.91,120.69],['日月潭','南投','tw','臺灣',23.86,120.92],['嘉義','','tw','臺灣',23.48,120.45],['阿里山','嘉義','tw','臺灣',23.51,120.80],['台南','臺南','tw','臺灣',22.99,120.21],['高雄','','tw','臺灣',22.63,120.30],['屏東','','tw','臺灣',22.67,120.49],['墾丁','恆春','tw','臺灣',21.95,120.80],['宜蘭','','tw','臺灣',24.76,121.75],['花蓮','','tw','臺灣',23.98,121.60],['台東','臺東','tw','臺灣',22.76,121.14],['澎湖','','tw','臺灣',23.57,119.57],['金門','','tw','臺灣',24.45,118.38],['馬祖','連江','tw','臺灣',26.16,119.95],['東京','','jp','日本',35.68,139.69],['橫濱','','jp','日本',35.44,139.64],['箱根','','jp','日本',35.23,139.11],['熱海','','jp','日本',35.10,139.07],['日光','','jp','日本',36.75,139.60],['輕井澤','','jp','日本',36.35,138.63],['河口湖','富士山','jp','日本',35.50,138.77],['靜岡','','jp','日本',34.98,138.38],['名古屋','','jp','日本',35.18,136.91],['高山','飛驒高山','jp','日本',36.14,137.25],['白川鄉','','jp','日本',36.26,136.91],['金澤','','jp','日本',36.56,136.66],['新潟','','jp','日本',37.90,139.02],['大阪','','jp','日本',34.69,135.50],['京都','','jp','日本',35.01,135.77],['奈良','','jp','日本',34.69,135.80],['神戶','','jp','日本',34.69,135.20],['和歌山','','jp','日本',34.23,135.17],['廣島','','jp','日本',34.39,132.46],['岡山','','jp','日本',34.66,133.92],['高松','','jp','日本',34.34,134.05],['松山','','jp','日本',33.84,132.77],['福岡','','jp','日本',33.59,130.40],['長崎','','jp','日本',32.75,129.88],['熊本','','jp','日本',32.80,130.71],['別府','','jp','日本',33.28,131.49],['由布院','湯布院','jp','日本',33.27,131.36],['鹿兒島','','jp','日本',31.60,130.56],['沖繩','那霸','jp','日本',26.21,127.68],['石垣島','石垣','jp','日本',24.34,124.16],['宮古島','宮古','jp','日本',24.80,125.28],['仙台','','jp','日本',38.27,140.87],['青森','','jp','日本',40.82,140.74],['札幌','','jp','日本',43.06,141.35],['小樽','','jp','日本',43.19,140.99],['函館','','jp','日本',41.77,140.73],['旭川','','jp','日本',43.77,142.36],['首爾','','kr','南韓',37.57,126.98],['仁川','','kr','南韓',37.46,126.71],['釜山','','kr','南韓',35.18,129.08],['大邱','','kr','南韓',35.87,128.60],['慶州','','kr','南韓',35.85,129.22],['江陵','','kr','南韓',37.75,128.88],['全州','','kr','南韓',35.82,127.15],['濟州','濟州島','kr','南韓',33.50,126.53],['香港','','hk','香港',22.32,114.17],['澳門','','mo','澳門',22.20,113.55],['北京','','cn','中國',39.90,116.41],['上海','','cn','中國',31.23,121.47],['蘇州','','cn','中國',31.30,120.58],['杭州','','cn','中國',30.27,120.15],['南京','','cn','中國',32.06,118.80],['廈門','','cn','中國',24.48,118.09],['廣州','','cn','中國',23.13,113.26],['深圳','','cn','中國',22.54,114.06],['成都','','cn','中國',30.57,104.07],['重慶','','cn','中國',29.56,106.55],['西安','','cn','中國',34.34,108.94],['桂林','','cn','中國',25.27,110.29],['昆明','','cn','中國',25.04,102.71],['麗江','','cn','中國',26.87,100.23],['青島','','cn','中國',36.07,120.38],['哈爾濱','','cn','中國',45.80,126.53],['曼谷','','th','泰國',13.76,100.50],['清邁','','th','泰國',18.79,98.98],['普吉','普吉島','th','泰國',7.88,98.39],['芭達雅','','th','泰國',12.93,100.88],['新加坡','','sg','新加坡',1.35,103.82],['吉隆坡','','my','馬來西亞',3.14,101.69],['檳城','','my','馬來西亞',5.41,100.33],['亞庇','沙巴','my','馬來西亞',5.98,116.07],['胡志明市','西貢','vn','越南',10.82,106.63],['河內','','vn','越南',21.03,105.85],['峴港','','vn','越南',16.05,108.20],['會安','','vn','越南',15.88,108.34],['馬尼拉','','ph','菲律賓',14.60,120.98],['宿霧','','ph','菲律賓',10.32,123.89],['長灘島','','ph','菲律賓',11.97,121.92],['峇里島','巴里島','id','印尼',-8.41,115.19],['雅加達','','id','印尼',-6.21,106.85],['金邊','','kh','柬埔寨',11.56,104.93],['暹粒','吳哥窟','kh','柬埔寨',13.36,103.86],['永珍','','la','寮國',17.97,102.60],['龍坡邦','','la','寮國',19.89,102.13],['仰光','','mm','緬甸',16.84,96.17],['馬爾地夫','馬累','mv','馬爾地夫',4.18,73.51],['德里','','in','印度',28.61,77.21],['杜拜','','ae','阿拉伯聯合大公國',25.20,55.27],['伊斯坦堡','','tr','土耳其',41.01,28.98],['雪梨','','au','澳洲',-33.87,151.21],['墨爾本','','au','澳洲',-37.81,144.96],['布里斯本','','au','澳洲',-27.47,153.03],['奧克蘭','','nz','紐西蘭',-36.85,174.76],['皇后鎮','','nz','紐西蘭',-45.03,168.66],['倫敦','','gb','英國',51.51,-0.13],['巴黎','','fr','法國',48.86,2.35],['羅馬','','it','義大利',41.90,12.50],['米蘭','','it','義大利',45.46,9.19],['威尼斯','','it','義大利',45.44,12.32],['佛羅倫斯','翡冷翠','it','義大利',43.77,11.26],['巴塞隆納','','es','西班牙',41.39,2.17],['馬德里','','es','西班牙',40.42,-3.70],['里斯本','','pt','葡萄牙',38.72,-9.14],['阿姆斯特丹','','nl','荷蘭',52.37,4.90],['柏林','','de','德國',52.52,13.40],['慕尼黑','','de','德國',48.14,11.58],['法蘭克福','','de','德國',50.11,8.68],['維也納','','at','奧地利',48.21,16.37],['布拉格','','cz','捷克',50.08,14.44],['布達佩斯','','hu','匈牙利',47.50,19.04],['蘇黎世','','ch','瑞士',47.38,8.54],['琉森','','ch','瑞士',47.05,8.31],['因特拉肯','','ch','瑞士',46.69,7.86],['雅典','','gr','希臘',37.98,23.73],['哥本哈根','','dk','丹麥',55.68,12.57],['斯德哥爾摩','','se','瑞典',59.33,18.07],['奧斯陸','','no','挪威',59.91,10.75],['赫爾辛基','','fi','芬蘭',60.17,24.94],['雷克雅維克','','is','冰島',64.15,-21.94],['洛杉磯','','us','美國',34.05,-118.24],['舊金山','','us','美國',37.77,-122.42],['拉斯維加斯','','us','美國',36.17,-115.14],['西雅圖','','us','美國',47.61,-122.33],['芝加哥','','us','美國',41.88,-87.63],['紐約','','us','美國',40.71,-74.01],['檀香山','夏威夷','us','美國',21.31,-157.86],['關島','','gu','關島',13.44,144.79],['溫哥華','','ca','加拿大',49.28,-123.12],['多倫多','','ca','加拿大',43.65,-79.38]];
 const cityMatches=q=>{
-  const k=(q||'').trim().replace(/[市縣府都]$/,'');if(!k)return [];
-  const sc=c=>{const names=[c[0],...(c[1]?c[1].split(','):[])];
+  const k=footprintPlaceName(q).toLocaleLowerCase().replace(/[市縣府都]$/,'');if(!k)return [];
+  const sc=c=>{const names=[c[0],...(c[1]?c[1].split(','):[])].map(n=>footprintPlaceName(n).toLocaleLowerCase());
     if(names.includes(k))return 3;
     if(k.length>=2&&names.some(n=>n.startsWith(k)))return 2;
     if(names.some(n=>n.includes(k)||(n.length>=2&&k.includes(n))))return 1;return 0};
@@ -1120,7 +1157,7 @@ const cityMatches=q=>{
 };
 const cityBtns=q=>{const m=cityMatches(q);S.fcm=m;return m.length?`<div class="sub" style="margin:6px 0 2px">常用城市（直接點選）</div>`+m.map((c,i)=>`<button class="card trip" style="padding:10px 14px;font-size:16px" data-a="fcity" data-v="${i}">${flag(c[2])} ${esc(c[3])} · <b>${esc(c[0])}</b></button>`).join(''):''};
 async function nomiSearch(q,ft){
-  const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&addressdetails=1&accept-language=zh-TW'+(ft?'&featureType='+ft:'')+'&q='+encodeURIComponent(q));
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&addressdetails=1&accept-language=zh-TW,zh-Hant,en'+(ft?'&featureType='+ft:'')+'&q='+encodeURIComponent(q));
   return r.json();
 }
 function openFootAdd(){
@@ -1935,7 +1972,7 @@ async function expFoot(){
     }
     const c=footprintsFromTrips(await loadFootprintCache(S.user?.uid),trips);
     const rows=[['國家／地區','地點','年份或日期','旅程','來源']];
-    Object.entries(c).forEach(([id,t])=>(t.p||[]).forEach(p=>rows.push([p.cn||'',p.n,p.d||(t.s||'').slice(0,4),id==='manual'?'':t.n,id==='manual'?'自己新增':'旅程'])));
+    Object.entries(c).forEach(([id,t])=>(t.p||[]).forEach(p=>rows.push([footprintCountryName(p.cc,p.cn),footprintPlaceName(p.n),p.d||(t.s||'').slice(0,4),id==='manual'?'':footprintPlaceName(t.n),id==='manual'?'自己新增':'旅程'])));
     dl('我的足跡.csv',csvText(rows));
     toast('已下載，在手機的「下載」資料夾');
   }catch(e){toast('足跡匯出未完成：'+(e.code||e.message))}
@@ -2561,7 +2598,7 @@ const act={
       let r=await nomiSearch(q,'settlement');
       if(!r.length)r=await nomiSearch(q,'');
       S.fr=r;
-      box.innerHTML=cities+(r.length?`<div class="sub" style="margin:8px 0 2px">其他搜尋結果（同名的小地方可能很多）</div>`+r.map((x,i)=>`<button class="card trip" style="padding:10px 14px;font-size:15px" data-a="fpick" data-v="${i}">${esc(x.display_name)}</button>`).join(''):(cities?'':'<div class="sub">找不到，換個寫法試試（例如加上國家）。</div>'));
+      box.innerHTML=cities+(r.length?`<div class="sub" style="margin:8px 0 2px">其他搜尋結果（同名的小地方可能很多）</div>`+r.map((x,i)=>`<button class="card trip" style="padding:10px 14px;font-size:15px" data-a="fpick" data-v="${i}">${esc(footprintSearchLabel(x))}</button>`).join(''):(cities?'':'<div class="sub">找不到，換個寫法試試（例如加上國家）。</div>'));
     }catch(e){box.innerHTML=cities+'<div class="sub">網路搜尋失敗，可以先用上面的常用城市。</div>'}
   },
   fcity:i=>{
@@ -2572,8 +2609,9 @@ const act={
   fpick:i=>{
     const x=S.fr[+i];if(!x)return;
     const a=x.address||{},region=a.city||a.town||a.village||a.municipality||a.state||a.county||(x.display_name||'').split(',')[0];
-    S.fm.sel={n:region,cc:(a.country_code||'??').toLowerCase(),cn:a.country||'',la:Math.round(+x.lat*10)/10,lo:Math.round(+x.lon*10)/10};
-    $('#fsel').textContent='已選：'+flag(S.fm.sel.cc)+' '+(S.fm.sel.cn?S.fm.sel.cn+' · ':'')+region+'（大約位置）';$('#fres').innerHTML='';
+    const cc=(a.country_code||'??').toLowerCase();
+    S.fm.sel={n:footprintPlaceName(region),cc,cn:footprintCountryName(cc,a.country),la:Math.round(+x.lat*10)/10,lo:Math.round(+x.lon*10)/10};
+    $('#fsel').textContent='已選：'+flag(cc)+' '+(S.fm.sel.cn?S.fm.sel.cn+' · ':'')+S.fm.sel.n+'（大約位置）';$('#fres').innerHTML='';
   },
   fsave:()=>{
     const sel=S.fm&&S.fm.sel;if(!sel)return toast('先搜尋並選一個地方');
