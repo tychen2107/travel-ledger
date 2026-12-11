@@ -70,7 +70,7 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 
 .foot-world{padding:12px;overflow:hidden}
 .foot-world-heading{margin:0 0 8px}
-.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:720 / 372;background:#dce7eb;border-radius:12px}
+.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:720 / 562;background:#dce7eb;border-radius:12px}
 .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
 .foot-world path.visited{fill:#a8bba2}
 .foot-world path.selected{fill:#819d83;stroke:#526d59;stroke-width:.8}
@@ -177,7 +177,7 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <div id="toast"></div>
 <input type="file" id="backup-files" accept=".json,application/json" multiple hidden>
 <input type="file" id="phf" accept="image/*" multiple hidden>
-<script src="./footprint-world-v26.js"></script>
+<script src="./footprint-world-v27.js"></script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
@@ -905,7 +905,7 @@ function footprintCityTotal(trips){
 function footprintCollectionCard(trips){
   const countries=footprintCountries(trips);
   return `<section class="card foot-collection" aria-label="累積足跡">
-    <div class="foot-counts"><div><b>${countries.length}</b><span>國家／地區</span></div><div><b>${footprintCityTotal(trips)}</b><span>城市／地區</span></div></div>
+    <div class="foot-counts"><div><b>${countries.length}</b><span>國家</span></div><div><b>${footprintCityTotal(trips)}</b><span>城市</span></div></div>
     ${countries.length?`<div class="foot-flags" aria-label="去過的國家與地區">${countries.map(c=>`<span title="${esc(c.cn)}">${flag(c.cc)} <span>${esc(c.cn)}</span></span>`).join('')}</div>`:''}
   </section>`;
 }
