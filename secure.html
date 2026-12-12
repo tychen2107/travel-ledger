@@ -1649,19 +1649,87 @@ function expCsv(){
   dl(safeName(S.trip.name)+'-記帳明細.csv',csvText(rows));
   toast('已下載，在手機的「下載」資料夾');
 }
+function tripJournalMap(stops,hotels){
+  if(!window.footprintProject||!window.footprintWorldShapes?.length)return '';
+  const place=(p,hotel)=>{
+    if(!p.name||!footHasLocation({la:p.lat,lo:p.lng}))return null;
+    const [x,y]=window.footprintProject(p.lng,p.lat);
+    return {x,y,name:p.name,hotel,lat:p.lat,lon:p.lng};
+  };
+  const order=p=>(p.date||'9999')+(p.time||'99:99');
+  const places=[...stops].sort((a,b)=>order(a).localeCompare(order(b))).map(p=>place(p,false)).filter(Boolean);
+  const lodging=hotels.map(p=>place(p,true)).filter(Boolean);
+  const all=[...lodging,...places];
+  if(!all.length)return '';
+  const km=(a,b)=>Math.hypot(Math.min(Math.abs(a.lon-b.lon),360-Math.abs(a.lon-b.lon))*Math.cos((a.lat+b.lat)*Math.PI/360),a.lat-b.lat)*111;
+  const anchors=[],route=[];
+  for(const p of places){
+    let anchor=anchors.find(a=>km(a,p)<32);
+    if(!anchor){anchor=p;anchors.push(p)}
+    if(route.at(-1)!==anchor)route.push(anchor);
+  }
+  const wide=anchors.length>1;
+  const sample=(points,max)=>points.length<=max?points:Array.from({length:max},(_,i)=>points[Math.round(i*(points.length-1)/(max-1))]);
+  const movement=wide?sample(route,5).filter((p,i,points)=>p!==points[i-1]):[];
+  const candidates=wide?movement:all;
+  const markers=sample(candidates.filter((p,i)=>!candidates.slice(0,i).some(q=>p.name===q.name&&km(p,q)<.15)),6);
+  const spread=values=>Math.max(...values)-Math.min(...values);
+  const wrap=spread(all.map(p=>p.x<360?p.x+708:p.x))<spread(all.map(p=>p.x));
+  const px=p=>wrap&&p.x<360?p.x+708:p.x;
+  const xs=all.map(px),ys=all.map(p=>p.y);
+  const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+  const height=wide?215:260,ratio=height/640;
+  const span=Math.max(wide?4:.16,(maxX-minX)*1.35,(maxY-minY)*1.9/ratio);
+  const left=(maxX+minX-span)/2,top=(maxY+minY-span*ratio)/2,k=640/span;
+  const at=p=>[(px(p)-left)*k,(p.y-top)*k];
+  const shapes=(span<145&&window.footprintWorldDetail?.shapes)||window.footprintWorldShapes;
+  const land=shapes.flatMap(([,path])=>(wrap?[0,708]:[0]).map(shift=>{
+    const rings=(path.match(/M[^Z]+Z/g)||[]).filter(ring=>{
+      let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+      for(const [,a,b] of ring.matchAll(/([\d.]+),([\d.]+)/g)){
+        const x=+a+shift,y=+b;
+        x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+      }
+      return x0<=left+span&&x1>=left&&y0<=top+span*ratio&&y1>=top;
+    });
+    return rings.length?`<path d="${rings.join('')}" transform="translate(${shift} 0)" fill-rule="evenodd"/>`:'';
+  })).join('');
+  const lines=movement.slice(1).map((p,i)=>{
+    const [ax,ay]=at(movement[i]),[bx,by]=at(p),dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy);
+    if(len<22)return '';
+    const bend=Math.min(20,len*.18),cx=(ax+bx)/2+dy/len*bend,cy=(ay+by)/2-dx/len*bend;
+    const mx=(ax+2*cx+bx)/4,my=(ay+2*cy+by)/4,angle=Math.atan2(dy,dx)*180/Math.PI;
+    return `<path class="journal-route" d="M${ax} ${ay}Q${cx} ${cy} ${bx} ${by}"/><g transform="translate(${mx} ${my}) rotate(${angle})"><circle r="7" fill="#f9f4e8"/><path class="journal-arrow" d="M-3 -4L2 0L-3 4"/></g>`;
+  }).join('');
+  markers.sort((a,b)=>a.y-b.y);
+  const mid=Math.ceil(markers.length/2);
+  const labelRow=(row,upper)=>row.sort((a,b)=>px(a)-px(b)).map((p,i)=>{
+    const [x,y]=at(p),lx=640*(i+.5)/row.length,ly=upper?22:height-12;
+    const chars=Array.from(p.name),label=chars.length>15?chars.slice(0,14).join('')+'…':p.name;
+    const icon=p.hotel?'<path class="journal-dot" d="M-7 -9L0 -16L7 -9V-1H-7Z"/><path fill="#faf5e9" d="M-2 -7H2V-1H-2Z"/>':'<path class="journal-dot" d="M0 0C-2-3-7-9-7-13a7 7 0 0 1 14 0C7-9 2-3 0 0Z"/><circle cy="-13" r="2.5" fill="#faf5e9"/>';
+    return `<path class="journal-leader" d="M${x} ${y-7}L${lx} ${ly+(upper?5:-12)}"/><g transform="translate(${x} ${y})"><title>${esc(p.name)}</title>${icon}</g><text class="journal-map-label" x="${lx}" y="${ly}">${esc(label)}</text>`;
+  }).join('');
+  return `<figure class="journal-map${wide?' journal-map-wide':''}"><svg viewBox="0 0 640 ${height}" role="img" aria-label="${wide?'旅程主要移動路線':'旅程景點地圖'}"><defs><linearGradient id="journal-land" x2="100%" y2="100%"><stop stop-color="#dee5ce"/><stop offset=".5" stop-color="#bfd6d0"/><stop offset="1" stop-color="#9ab8cf"/></linearGradient></defs><rect width="640" height="${height}" fill="#e1ebec"/><g class="journal-land" transform="scale(${k}) translate(${-left} ${-top})">${land}</g>${lines}${labelRow(markers.slice(0,mid),true)}${labelRow(markers.slice(mid),false)}</svg><figcaption>${wide?'主要停留區域':'代表地點'}<span>底圖：Natural Earth</span></figcaption></figure>`;
+}
+
 function tripJournalHtml(){
   const t=S.trip,days=tripDays(),H=[];
   const th=(a)=>`<tr>${a.map(x=>`<th>${x}</th>`).join('')}</tr>`,td=(a)=>`<tr>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`;
   H.push(`<header class="journal-cover"><p class="eyebrow">旅行手帳</p><h1>${esc(t.name)}</h1><p>${esc(fmtRange(t.start,t.end))}${t.desc?' ・ '+esc(t.desc):''}</p><p>旅伴：${esc(M().map(m=>m.name+(m.left?'（已離開）':'')).join('、'))}</p></header>`);
   const fl=flightsAll().sort((a,b)=>((a.d1||'')+(a.t1||'')).localeCompare((b.d1||'')+(b.t1||'')));
-  if(fl.length)H.push(`<h2>機票</h2><table>${th(['類型','航班','路線','出發','抵達','代號','搭乘'])}${fl.map(b=>td([esc(b.dir||''),esc(b.no||''),esc((b.from||'?')+' → '+(b.to||'?')),esc(fmtT(b.d1,b.t1)),esc(fmtT(b.d2,b.t2)),esc(b.pnr||''),esc(whoText(b))])).join('')}</table>`);
   const ho=hotelsAll().sort((a,b)=>(a.d1||'').localeCompare(b.d1||''));
-  if(ho.length)H.push(`<h2>飯店</h2><table>${th(['名稱','地址','入住','退房','編號','入住旅伴'])}${ho.map(b=>td([esc(b.name),esc(b.addr||''),esc(fmtT(b.d1,b.t1)),esc(fmtT(b.d2,b.t2)),esc(b.pnr||''),esc(whoText(b))])).join('')}</table>`);
+  const map=tripJournalMap(S.stops,ho);
+  if(map)H.push(map);
+  const bookingInfo=b=>[b.pnr?'訂位編號 '+b.pnr:'',whoText(b)].filter(Boolean).map(esc).join(' ・ ');
+  const bookingTime=(d,t)=>esc([d?.replaceAll('-','/'),t].filter(Boolean).join(' '));
+  if(fl.length||ho.length)H.push('<h2>交通與住宿</h2>');
+  if(fl.length)H.push(`<h3 class="booking-heading flight-heading">機票</h3><ul class="journal-bookings">${fl.map(b=>`<li><div><b>${esc(b.no||b.dir||'航班')}</b>${b.no&&b.dir?`<div class="mut">${esc(b.dir)}</div>`:''}</div><div><b>${esc(b.from||'出發地未填')} → ${esc(b.to||'目的地未填')}</b><div>${bookingTime(b.d1,b.t1)} → ${bookingTime(b.d2,b.t2)}</div>${bookingInfo(b)?`<div class="mut">${bookingInfo(b)}</div>`:''}</div></li>`).join('')}</ul>`);
+  if(ho.length)H.push(`<h3 class="booking-heading hotel-heading">住宿</h3><ul class="journal-bookings journal-hotels">${ho.map(b=>`<li><b>${esc(b.name)}</b><div>${bookingTime(b.d1,b.t1)} → ${bookingTime(b.d2,b.t2)}</div>${b.addr?`<div class="mut">${esc(b.addr)}</div>`:''}${bookingInfo(b)?`<div class="mut">${bookingInfo(b)}</div>`:''}</li>`).join('')}</ul>`);
   H.push('<h2>行程</h2>');
   const dayKeys=[...days,...(S.stops.some(p=>!p.date)?['']:[])];
   dayKeys.forEach((d,i)=>{
     const it=[];
-    S.stops.filter(p=>(p.date||'')==d).forEach(p=>it.push({k:(p.time||'99:99')+'2',h:[esc(p.time||''),`<b>${esc(p.name)}</b>${p.addr?'<br>'+esc(p.addr):''}${p.note?'<br>'+esc(p.note):''}${p.mode?'<br>從上一站：'+tline(p):''}${(p.links||[]).map(l=>'<br>'+esc(l.t)+'：'+esc(l.u)).join('')}`]}));
+    S.stops.filter(p=>(p.date||'')==d).forEach(p=>it.push({k:(p.time||'99:99')+'2',h:[esc(p.time||''),`<b>${esc(p.name)}</b>${p.addr?'<div class="mut">'+esc(p.addr)+'</div>':''}${p.note?'<div class="mut">'+esc(p.note)+'</div>':''}${p.mode?'<br>從上一站：'+tline(p):''}${(p.links||[]).map(l=>'<br>'+esc(l.t)+'：'+esc(l.u)).join('')}`]}));
     if(d){
       flightsAll().forEach(b=>{
         if(b.d1==d)it.push({k:(b.t1||'99:97')+'1',h:[esc(b.t1||''),`機票 出發 ${esc(b.no||'')} ${esc((b.from||'?')+' → '+(b.to||'?'))}（${esc(whoText(b))}）`]});
@@ -1673,31 +1741,45 @@ function tripJournalHtml(){
       });
     }
     it.sort((x,y)=>x.k.localeCompare(y.k));
-    H.push(`<section class="journal-day"><h3>${d?`<span class="day-tab">D${i+1}</span> ${esc(dayLabel(d))}`:'未排日期'}</h3>${it.length?`<ol class="timeline">${it.map(({h:[time,detail]})=>`<li><span class="time">${time}</span><div>${detail}</div></li>`).join('')}</ol>`:'<p class="mut">沒有安排</p>'}</section>`);
+    H.push(`<section class="journal-day journal-day-${i%3}"><h3>${d?`${esc(d.replaceAll('-','/'))} <span class="journal-weekday">${esc(dayLabel(d).match(/（[^）]+）/)?.[0]||'')}</span>`:'未排日期'}</h3>${it.length?`<ol class="timeline">${it.map(({h:[time,detail]})=>`<li><span class="time">${time}</span><div>${detail}</div></li>`).join('')}</ol>`:'<p class="mut">沒有安排</p>'}</section>`);
   });
   const settlement=settlementExportRows();
   if(settlement.length)H.push(`<h2>結算</h2><table>${th(['幣別','誰付','付給誰','金額','折合新台幣','已支付'])}${settlement.map(row=>td(row.map(esc))).join('')}</table>`);
   const sl=S.slists.filter(l=>l.items&&l.items.length);
   if(sl.length)H.push(`<h2>共用清單</h2>${sl.map(l=>`<h3>${esc(l.name)}</h3><ul>${l.items.map(i=>`<li>${i.d?'☑':'☐'} ${esc(i.t)}${i.n?'（'+esc(i.n)+'）':''}</li>`).join('')}</ul>`).join('')}`);
   return `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t.name)} 旅行手帳</title><style>@page{size:A4;margin:14mm}
-:root{--ink:#493e35;--sub:#64574c;--paper:#fcf8ef;--line:#d7c5b2;--sage:#dbe6dc;--blue:#e5edf2}
+:root{--ink:#303d3e;--sub:#4d5552;--paper:#fbf5e8;--line:#c6bdab;--blue:#dbe8ee}
 *{box-sizing:border-box}
-body{font:15px/1.55 system-ui,"Noto Sans TC",sans-serif;color:var(--ink);background:#eee5d9;margin:0;padding:16px;overflow-wrap:anywhere}
-main{max-width:780px;margin:auto;background:var(--paper);padding:clamp(14px,4vw,32px);border:1px solid var(--line);border-radius:16px}
-.journal-cover{padding:24px 18px;border-block:4px solid #997f66;background:#f4e8d7;margin-bottom:20px;break-inside:avoid}
-.eyebrow{font-weight:700;letter-spacing:.18em;margin:0 0 4px}
-h1{font-size:clamp(25px,5vw,38px);line-height:1.2;margin:0 0 10px}
-p{margin:5px 0}h2{font-size:20px;margin:24px 0 8px;padding:5px 9px;border-left:4px solid #708c78;background:var(--sage)}
-h3{font-size:16px;margin:14px 0 5px}h2,h3{break-after:avoid}
-.day-tab{display:inline-block;border:1px solid #8da0ab;background:var(--blue);border-radius:5px;padding:2px 8px;margin-right:4px}
-.timeline{list-style:none;margin:0;padding:0}
-.timeline li{display:grid;grid-template-columns:3.5em minmax(0,1fr);gap:10px;border-bottom:1px dashed var(--line);padding:7px 4px;break-inside:avoid}
-.time{font-variant-numeric:tabular-nums;font-weight:700;color:var(--sub)}
+body{font:15px/1.55 system-ui,"Noto Sans TC",sans-serif;color:var(--ink);background:#e7ddcb;margin:0;padding:14px;overflow-wrap:anywhere}
+main{max-width:780px;margin:auto;background:var(--paper);padding:clamp(14px,4vw,30px);border:1px solid var(--line);border-radius:16px}
+.journal-cover{padding:2px 0 12px;border-bottom:2px solid #849aa0;margin-bottom:14px;break-inside:avoid}
+.eyebrow{color:var(--sub);font-size:.82em;font-weight:700;letter-spacing:.12em;margin:0 0 4px}
+h1,h2,.journal-day h3{font-family:"Noto Serif TC",serif;color:#31444e}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.2;margin:0 0 6px}
+p{margin:4px 0}h2{font-size:20px;margin:19px 0 7px;border-bottom:1px solid var(--line);padding-bottom:3px}
+h3{font-size:16px;margin:14px 0 6px}h2,h3,.booking-heading{break-after:avoid}
+.journal-map{margin:0 0 14px;break-inside:avoid}
+.journal-map-wide{max-width:92%;margin-inline:auto}
+.journal-map svg{display:block;width:100%;height:auto;border:1px solid #84999b;border-radius:13px;overflow:hidden}
+.journal-map figcaption{display:flex;justify-content:space-between;gap:8px;margin-top:3px;font-size:11px;color:var(--sub)}
+.journal-land path{fill:url(#journal-land);stroke:#465b61;stroke-width:1.15;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
+.journal-route,.journal-arrow,.journal-leader{fill:none;stroke:#365572;stroke-linecap:round;stroke-linejoin:round}
+.journal-route{stroke-width:2.5;stroke-dasharray:4 6}.journal-arrow{stroke-width:2.2}.journal-leader{stroke-width:1.3}
+.journal-dot{fill:#35536f;stroke:#fff9ef;stroke-width:1.2}.journal-map-label{font:700 15px system-ui,sans-serif;text-anchor:middle;fill:#263f55;paint-order:stroke;stroke:#faf5ea;stroke-width:3px;stroke-linejoin:round}
+.booking-heading{margin:8px 0 2px;padding:3px 9px;border-radius:6px}.flight-heading{background:#dbe8ee;border-left:4px solid #526f84}.hotel-heading{background:#f1ddcb;border-left:4px solid #895c43}
+.journal-bookings,.timeline{list-style:none;margin:0;padding:0}
+.journal-bookings li{padding:5px 6px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(4.5em,22%) minmax(0,1fr);gap:2px 10px;break-inside:avoid}
+.journal-hotels li{display:block}.journal-bookings .mut,.timeline .mut{font-size:.87em}
+.journal-day{margin:10px 0 14px;break-inside:auto}.journal-day h3{padding:5px 10px;border-radius:8px;margin:0 0 3px;border-left:4px solid #84513d;background:#f0dbcd}
+.journal-day-1 h3{border-color:#426452;background:#dfeadd}.journal-day-2 h3{border-color:#675175;background:#e8dfee}
+.journal-weekday{font:500 .85em system-ui,sans-serif}
+.timeline li{display:grid;grid-template-columns:3.5em minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:6px 6px;break-inside:avoid}
+.time{font-variant-numeric:tabular-nums;font-weight:700;color:#3e5973}
 table{border-collapse:collapse;width:100%;font-size:.86em}tr{break-inside:avoid}
 th,td{border-bottom:1px solid var(--line);padding:5px;text-align:left;vertical-align:top}
 th{background:#efe4d6}.mut{color:var(--sub)}
-button{display:block;font:inherit;padding:8px 18px;border-radius:99px;border:1px solid #997f66;background:#fff;margin:0 auto 12px}
-@media print{body,main{background:#fff;margin:0;padding:0}main{border:0;max-width:none}button{display:none}.journal-cover,h2,th,.day-tab{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+button{display:block;font:inherit;padding:8px 18px;border-radius:99px;border:1px solid #827260;background:#fff;margin:0 auto 12px}
+@media print{body,main{background:#fff;margin:0;padding:0}main{border:0;max-width:none}button{display:none}.journal-map,.journal-day h3,.booking-heading,th{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style></head><body><button onclick="window.print()">列印／存成 PDF</button><main>${H.join('')}</main></body></html>`;
 }
 function expPrint(){openPrintPage(tripJournalHtml())}
