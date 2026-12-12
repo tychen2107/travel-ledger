@@ -191,7 +191,7 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <div id="toast"></div>
 <input type="file" id="backup-files" accept=".json,application/json" multiple hidden>
 <input type="file" id="phf" accept="image/*" multiple hidden>
-<script src="./footprint-world-v39.js"></script>
+<script src="./footprint-world-v40.js"></script>
 <script src="./footprint-opencc-v1.js"></script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
@@ -955,18 +955,20 @@ function footTripStops(points){
 }
 
 function footprintWorldView(model,print=false){
-  const shapes=window.footprintWorldShapes;
-  if(!shapes?.length||!window.footprintProject)return '';
+  const overview=window.footprintWorldShapes;
+  if(!overview?.length||!window.footprintProject)return '';
   const mapHeight=window.footprintMapHeight;
   const countries=new Map(model.countries.map(region=>[region.cc,region]));
-  const dotsByCountry=new Map(), dots=[];
+  const dotsByCountry=new Map(), visitsByCountry=new Map(), dots=[];
   for(const trip of model.yearTrips)for(const p of trip.p){
     if(!footHasLocation(p))continue;
     const code=countries.has(p.cc)?p.cc:'';
     const [x,y]=window.footprintProject(p.lo,p.la);
-    const point={x,y,code};
+    const point={x,y,code,name:p.n};
     if(code){
       if(!dotsByCountry.has(code))dotsByCountry.set(code,point);
+      if(!visitsByCountry.has(code))visitsByCountry.set(code,new Map());
+      visitsByCountry.get(code).set(`${x},${y}`,point);
     }else dots.push(point);
   }
   const focus=S.fc?model.yearTrips.flatMap(trip=>trip.p.filter(p=>p.cc===S.fc)):
@@ -978,7 +980,7 @@ function footprintWorldView(model,print=false){
     const coords=clusterFocus?.length?clusterFocus.map(point=>[point.x,point.y]):located.map(p=>window.footprintProject(p.lo,p.la));
     const xs=coords.map(([x])=>x),ys=coords.map(([,y])=>y);
     const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
-    const width=Math.min(720,Math.max(clusterFocus?34:56,(maxX-minX)*1.18,(maxY-minY)*1.3*720/mapHeight));
+    const width=Math.min(720,Math.max(clusterFocus?2:S.fc?8:56,(maxX-minX)*1.18,(maxY-minY)*1.3*720/mapHeight));
     const height=width*mapHeight/720;
     bounds=[Math.max(0,Math.min(720-width,(maxX+minX-width)/2)),
       Math.max(0,Math.min(mapHeight-height,(maxY+minY-height)/2)),width,height];
@@ -989,34 +991,57 @@ function footprintWorldView(model,print=false){
   }
   const regionClass=code=>countries.has(code)?(S.fc===code?'visited selected':'visited'):'';
   const attrs=code=>!print&&countries.has(code)?` data-a="fcountry" data-v="${esc(code)}"`:'';
+  const detail=bounds[2]<145?window.footprintWorldDetail:null;
+  const shapes=detail?.shapes||overview;
+  const washes=new Map();
+  for(const [code,visits] of visitsByCountry){
+    const extent=window.footprintRegionExtents?.[code];
+    if(!extent||!/^[a-z]{2}$/.test(code))continue;
+    const [left,top,right,bottom]=extent;
+    const places=[...visits.values()];
+    const x=places.reduce((sum,point)=>sum+point.x,0)/places.length;
+    const y=places.reduce((sum,point)=>sum+point.y,0)/places.length;
+    let dx=x-(left+right)/2,dy=y-(top+bottom)/2;
+    if(Math.hypot(dx,dy)<.02){dx=1;dy=1}
+    const length=Math.hypot(dx,dy);
+    dx/=length;dy/=length;
+    const distances=[[left,top],[left,bottom],[right,top],[right,bottom]].map(([a,b])=>(a-x)*dx+(b-y)*dy);
+    const span=Math.max(.07,-Math.min(...distances));
+    const id=`foot-visited-${code}`;
+    washes.set(code,`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x-dx*span}" y1="${y-dy*span}" x2="${x+dx*span*.12}" y2="${y+dy*span*.12}"><stop stop-color="#cde5f3"/><stop offset=".43" stop-color="#b2d6ed"/><stop offset=".78" stop-color="#8bafd1"/><stop offset="1" stop-color="#5b7fa7"/></linearGradient>`);
+  }
   const layers=[...shapes.filter(([code])=>!countries.has(code)),...shapes.filter(([code])=>countries.has(code))];
   const watercolor=window.footprintWatercolor;
   const regions=layers.map(([code,d])=>{
     const visited=countries.has(code);
     const wash=watercolor?.washesByCountry[code]??6;
-    const fill=watercolor?(visited?'url(#foot-brush)':`url(#foot-wash${wash})`):(visited?'#90b8d7':'#f3ecde');
-    const brush=visited&&watercolor?`<path d="${d}" fill-rule="evenodd" fill="url(#foot-bristles)" pointer-events="none" aria-hidden="true"/>`:'';
+    const fill=watercolor?(visited?(washes.has(code)?`url(#foot-visited-${code})`:'url(#foot-brush)'):`url(#foot-wash${wash})`):(visited?'#90b8d7':'#f3ecde');
+    const brush=visited&&watercolor?`<path d="${d}" fill-rule="evenodd" fill="url(#foot-bristles)" opacity=".55" pointer-events="none" aria-hidden="true"/>`:'';
     return `<path d="${d}" fill-rule="evenodd" fill="${fill}" class="foot-land ${regionClass(code)}"${attrs(code)}>${visited?`<title>${esc(countries.get(code).cn)}</title>`:''}</path>${brush}`;
   }).join('');
-  const lines=window.footprintWorldLines;
+  const lines=detail?.lines||window.footprintWorldLines;
   const outlines=lines?`<path class="foot-line" d="${lines.border}" aria-hidden="true"/>
     <path class="foot-line foot-coast" d="${lines.coast}" aria-hidden="true"/>`:'';
   const size=bounds[2]/420;
-  const gradients=watercolor?`<defs>${watercolor.definitions}</defs>`:'';
-  const candidates=[...dotsByCountry.values(),...dots].filter(point=>
+  const gradients=watercolor?`<defs>${watercolor.definitions}${[...washes.values()].join('')}</defs>`:'';
+  const visiblePoints=S.fc?[...(visitsByCountry.get(S.fc)?.values()||[])]:
+    (clusterFocus||[...dotsByCountry.values(),...dots]);
+  const candidates=visiblePoints.filter(point=>
     (!S.fc||point.code===S.fc)&&point.x>=bounds[0]&&point.x<=bounds[0]+bounds[2]&&point.y>=bounds[1]&&point.y<=bounds[1]+bounds[3]);
   const markers=groupFootprintPins(candidates,bounds[2]);
   if(!print)S.visibleFootClusters=markers;
   const pins=print?'':markers.map(({x,y,points},i)=>{
     const {code}=points[0],clustered=points.length>1;
-    const labels=[...new Set(points.map(point=>countries.get(point.code)?.cn).filter(Boolean))];
-    const title=clustered?`${points.length} 個相近標記${labels.length?'：'+labels.join('、'):''}`:(countries.get(code)?.cn||'');
+    const labels=[...new Set(points.map(point=>(S.fc&&point.name)||countries.get(point.code)?.cn).filter(Boolean))];
+    const title=clustered?`${points.length} 個相近標記${labels.length?'：'+labels.join('、'):''}`:(labels[0]||'');
     const attributes=clustered&&!print?` data-a="footCluster" data-v="${i}" role="button" tabindex="0" aria-label="${esc(title)}"`:!print&&countries.has(code)?` data-a="showFootCountry" data-v="${esc(code)}" role="button" tabindex="0" aria-label="查看${esc(title)}足跡"`:'';
     return `<g transform="translate(${x} ${y}) scale(${size})" class="foot-world-pin ${regionClass(code)}"${attributes}>
       ${title?`<title>${esc(title)}</title>`:''}${footprintPinShape}
+      ${!clustered&&clusterFocus&&markers.length<=6&&title?`<text x="0" y="-28" text-anchor="middle" font-size="11" font-weight="700" fill="#344b62" stroke="#f6f1e7" stroke-width="2.5" paint-order="stroke" pointer-events="none">${esc(points[0].name||title)}</text>`:''}
       ${clustered?`<circle cx="0" cy="-13.5" r="5.6" fill="#3f567a"/><text x="0" y="-11.4" class="foot-pin-count">${points.length}</text>`:''}</g>`;
   }).join('');
   return `<section class="card foot-world">${print?'':`<div class="row foot-world-heading"><b>我的世界足跡</b><div class="foot-world-actions">
+    ${S.fc&&S.footCluster?`<button class="g" data-a="footMapFocus">看完整地區</button>`: ''}
     ${S.fc?`<button class="g" data-a="fcountry" data-v="${esc(S.fc)}">看全部</button>`:''}
     ${!S.fc&&model.yearTrips.some(t=>t.p.some(footHasLocation))?`<button class="g" data-a="footMapFocus">${S.footMapFocus||S.footCluster?'世界全圖':'放大足跡'}</button>`:''}
     <button class="g" data-a="openFootExport">匯出足跡</button></div></div>`}
@@ -2675,7 +2700,7 @@ const act={
   footCluster:i=>{
     const points=S.visibleFootClusters?.[+i]?.points;
     if(!points||points.length<2)return;
-    S.fc=null;S.ft=null;S.footPan=null;S.footCluster=points;render();
+    S.ft=null;S.footPan=null;S.footCluster=points;render();
   },
   exportAllTrips,
   pickBackups:()=>$('#backup-files')?.click(),
