@@ -70,10 +70,11 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 
 .foot-world{padding:12px;overflow:hidden}
 .foot-world-heading{margin:0 0 8px}
-.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:720 / 562;background:#e8eef0;border-radius:12px}
-.foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
-.foot-world path.visited{fill:url(#foot-land-gradient);stroke:#536f90;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
-.foot-world path.selected{fill:url(#foot-land-gradient);stroke:#3e6083;stroke-width:1.65}
+.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:720 / 562;background:#eae6df;border-radius:12px}
+.foot-world .foot-land{fill:#eeebe2}
+.foot-world .foot-land.visited{fill:url(#foot-land-gradient)}
+.foot-world .foot-line{fill:none;stroke:#988d7d;stroke-width:.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
+.foot-world .foot-coast{stroke:#897e70;stroke-width:1.05}
 
 .foot-world [data-a]{cursor:pointer}
 .foot-world .foot-world-pin .pin-outline{fill:#879fbc;stroke:#3f567a;stroke-width:.9;stroke-linejoin:round}
@@ -192,7 +193,7 @@ button.th.add{display:flex;align-items:center;justify-content:center;padding:0;b
 <div id="toast"></div>
 <input type="file" id="backup-files" accept=".json,application/json" multiple hidden>
 <input type="file" id="phf" accept="image/*" multiple hidden>
-<script src="./footprint-world-v27.js"></script>
+<script src="./footprint-world-v38.js"></script>
 <script src="./footprint-opencc-v1.js"></script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
@@ -991,7 +992,10 @@ function footprintWorldView(model,print=false){
   const regionClass=code=>countries.has(code)?(S.fc===code?'visited selected':'visited'):'';
   const attrs=code=>!print&&countries.has(code)?` data-a="fcountry" data-v="${esc(code)}"`:'';
   const layers=[...shapes.filter(([code])=>!countries.has(code)),...shapes.filter(([code])=>countries.has(code))];
-  const regions=layers.map(([code,d])=>`<path d="${d}" fill-rule="evenodd" class="${regionClass(code)}"${attrs(code)}>${countries.has(code)?`<title>${esc(countries.get(code).cn)}</title>`:''}</path>`).join('');
+  const regions=layers.map(([code,d])=>`<path d="${d}" fill-rule="evenodd" class="foot-land ${regionClass(code)}"${attrs(code)}>${countries.has(code)?`<title>${esc(countries.get(code).cn)}</title>`:''}</path>`).join('');
+  const lines=window.footprintWorldLines;
+  const outlines=lines?`<path class="foot-line" d="${lines.border}" aria-hidden="true"/>
+    <path class="foot-line foot-coast" d="${lines.coast}" aria-hidden="true"/>`:'';
   const size=bounds[2]/420;
   const gradients=`<defs><linearGradient id="foot-land-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
     <stop stop-color="#b9dcf1"/><stop offset="1" stop-color="#6e91b9"/>
@@ -1013,7 +1017,7 @@ function footprintWorldView(model,print=false){
     ${S.fc?`<button class="g" data-a="fcountry" data-v="${esc(S.fc)}">看全部</button>`:''}
     ${!S.fc&&model.yearTrips.some(t=>t.p.some(footHasLocation))?`<button class="g" data-a="footMapFocus">${S.footMapFocus||S.footCluster?'世界全圖':'放大足跡'}</button>`:''}
     <button class="g" data-a="openFootExport">匯出足跡</button></div></div>`}
-    <svg viewBox="${bounds.join(' ')}"${!print&&bounds[2]<720?' data-foot-pan':''} role="${print?'img':'group'}" aria-label="世界足跡地圖，已造訪地區以霧藍色標示">${gradients}${regions}${pins}</svg>
+    <svg viewBox="${bounds.join(' ')}"${!print&&bounds[2]<720?' data-foot-pan':''} role="${print?'img':'group'}" aria-label="世界足跡地圖，已造訪地區以霧藍色標示">${gradients}${regions}${outlines}${pins}</svg>
     <div class="foot-world-caption sub"><span>${print?'<i class="foot-print-swatch" aria-hidden="true"></i>':footprintPinLegend()}去過的地方</span><span>地理資料：Natural Earth</span></div></section>`;
 }
 
@@ -1084,9 +1088,11 @@ function footprintPrintHtml(model){
     main{max-width:850px;margin:auto;padding:16px}
     h1{margin:0;font-size:28px}h2{font-size:17px;margin:0;padding:4px 0;border-bottom:1px solid #d8d1c2;break-after:avoid}
     .stats{color:#526255;margin:3px 0 14px}.sub{color:#5e6960;font-size:12px}
-    .foot-world{padding:8px 0;break-inside:avoid}.foot-world svg{display:block;width:100%;height:auto;background:#e8eef0;border-radius:10px}
-    .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
-    .foot-world path.visited{fill:url(#foot-land-gradient);stroke:#536f90;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}.foot-world path.selected{fill:url(#foot-land-gradient);stroke:#3e6083;stroke-width:1.65}
+    .foot-world{padding:8px 0;break-inside:avoid}.foot-world svg{display:block;width:100%;height:auto;background:#eae6df;border-radius:10px}
+    .foot-world .foot-land{fill:#eeebe2}
+.foot-world .foot-land.visited{fill:url(#foot-land-gradient)}
+.foot-world .foot-line{fill:none;stroke:#988d7d;stroke-width:.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none}
+.foot-world .foot-coast{stroke:#897e70;stroke-width:1.05}
     .foot-world .foot-pin-count{fill:#fffaf1;font-size:6px;font-weight:800;text-anchor:middle}
     .foot-world-caption{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
     .foot-print-swatch{display:inline-block;width:12px;height:10px;background:linear-gradient(135deg,#b9dcf1,#6e91b9);border:1px solid #687e9b;border-radius:2px;margin-right:5px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
