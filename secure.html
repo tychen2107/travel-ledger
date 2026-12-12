@@ -70,10 +70,10 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 
 .foot-world{padding:12px;overflow:hidden}
 .foot-world-heading{margin:0 0 8px}
-.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:720 / 562;background:#dce7eb;border-radius:12px}
+.foot-world svg{display:block;width:100%;height:auto;aspect-ratio:720 / 562;background:#e8eef0;border-radius:12px}
 .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
-.foot-world path.visited{fill:url(#foot-land-gradient)}
-.foot-world path.selected{fill:url(#foot-land-gradient);stroke:#516e95;stroke-width:.8}
+.foot-world path.visited{fill:url(#foot-land-gradient);stroke:#536f90;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.foot-world path.selected{fill:url(#foot-land-gradient);stroke:#3e6083;stroke-width:1.65}
 
 .foot-world [data-a]{cursor:pointer}
 .foot-world .foot-world-pin .pin-outline{fill:#879fbc;stroke:#3f567a;stroke-width:.9;stroke-linejoin:round}
@@ -102,6 +102,7 @@ label.chk{display:flex;align-items:center;gap:8px;margin:0;color:var(--tx);font-
 .foot-place-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .foot-place-arrow{margin-left:auto}
 
+.foot-country{scroll-margin-top:12px}
 .foot-country+.foot-country{border-top:1px solid var(--bd);margin-top:10px;padding-top:8px}
 .foot-country h3{margin:4px 0 6px;font-size:18px;font-weight:800;letter-spacing:.025em}
 .foot-country .foot-place,.foot-country .foot-trip{margin-left:15px;font-size:15px}
@@ -989,10 +990,11 @@ function footprintWorldView(model,print=false){
   }
   const regionClass=code=>countries.has(code)?(S.fc===code?'visited selected':'visited'):'';
   const attrs=code=>!print&&countries.has(code)?` data-a="fcountry" data-v="${esc(code)}"`:'';
-  const regions=shapes.map(([code,d])=>`<path d="${d}" fill-rule="evenodd" class="${regionClass(code)}"${attrs(code)}>${countries.has(code)?`<title>${esc(countries.get(code).cn)}</title>`:''}</path>`).join('');
+  const layers=[...shapes.filter(([code])=>!countries.has(code)),...shapes.filter(([code])=>countries.has(code))];
+  const regions=layers.map(([code,d])=>`<path d="${d}" fill-rule="evenodd" class="${regionClass(code)}"${attrs(code)}>${countries.has(code)?`<title>${esc(countries.get(code).cn)}</title>`:''}</path>`).join('');
   const size=bounds[2]/420;
   const gradients=`<defs><linearGradient id="foot-land-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-    <stop stop-color="#d3e0ec"/><stop offset="1" stop-color="#94afc9"/>
+    <stop stop-color="#b9dcf1"/><stop offset="1" stop-color="#6e91b9"/>
   </linearGradient></defs>`;
   const candidates=[...dotsByCountry.values(),...dots].filter(point=>
     (!S.fc||point.code===S.fc)&&point.x>=bounds[0]&&point.x<=bounds[0]+bounds[2]&&point.y>=bounds[1]&&point.y<=bounds[1]+bounds[3]);
@@ -1002,7 +1004,7 @@ function footprintWorldView(model,print=false){
     const {code}=points[0],clustered=points.length>1;
     const labels=[...new Set(points.map(point=>countries.get(point.code)?.cn).filter(Boolean))];
     const title=clustered?`${points.length} 個相近標記${labels.length?'：'+labels.join('、'):''}`:(countries.get(code)?.cn||'');
-    const attributes=clustered&&!print?` data-a="footCluster" data-v="${i}" role="button" tabindex="0" aria-label="${esc(title)}"`:clustered?'':attrs(code);
+    const attributes=clustered&&!print?` data-a="footCluster" data-v="${i}" role="button" tabindex="0" aria-label="${esc(title)}"`:!print&&countries.has(code)?` data-a="showFootCountry" data-v="${esc(code)}" role="button" tabindex="0" aria-label="查看${esc(title)}足跡"`:'';
     return `<g transform="translate(${x} ${y}) scale(${size})" class="foot-world-pin ${regionClass(code)}"${attributes}>
       ${title?`<title>${esc(title)}</title>`:''}${footprintPinShape}
       ${clustered?`<circle cx="0" cy="-13.5" r="5.6" fill="#3f567a"/><text x="0" y="-11.4" class="foot-pin-count">${points.length}</text>`:''}</g>`;
@@ -1061,7 +1063,7 @@ function footTripYears(entry){
   return years.length?`<span class="foot-trip-year">${years.join(' • ')}</span>`:'';
 }
 function footprintList(trips){
-  return footprintCountryGroups(trips).map(group=>`<section class="foot-country"><h3>${group.code?`<button class="foot-country-link" data-a="locateFootCountry" data-v="${esc(group.code)}">${flag(group.code)} ${esc(group.name)}</button>`:esc(group.name)} <small class="sub">${group.entries.reduce((total,entry)=>total+(entry.place?1:entry.points.length),0)} 筆</small></h3>
+  return footprintCountryGroups(trips).map(group=>`<section class="foot-country" id="foot-country-${esc(group.code||'other')}"><h3>${group.code?`<button class="foot-country-link" data-a="locateFootCountry" data-v="${esc(group.code)}">${flag(group.code)} ${esc(group.name)}</button>`:esc(group.name)} <small class="sub">${group.entries.reduce((total,entry)=>total+(entry.place?1:entry.points.length),0)} 筆</small></h3>
     ${group.entries.map(entry=>entry.place?`<button class="stp foot-place" data-a="editFootPlace" data-v="${esc(entry.place.id)}"><span class="foot-place-name"><b>${esc(entry.place.n)}</b></span>${entry.place.d?`<span class="sub">${esc(footprintDateLabel(entry.place.d))}</span>`:''}<span class="foot-place-arrow" aria-hidden="true">›</span></button>`:`<details class="foot-trip">
       <summary><b>${esc(entry.name)}</b> ${footTripYears(entry)}<span class="sub">${entry.points.length} 個景點</span></summary>
       <ul>${footTripStops(entry.points)}</ul></details>`).join('')}
@@ -1082,12 +1084,12 @@ function footprintPrintHtml(model){
     main{max-width:850px;margin:auto;padding:16px}
     h1{margin:0;font-size:28px}h2{font-size:17px;margin:0;padding:4px 0;border-bottom:1px solid #d8d1c2;break-after:avoid}
     .stats{color:#526255;margin:3px 0 14px}.sub{color:#5e6960;font-size:12px}
-    .foot-world{padding:8px 0;break-inside:avoid}.foot-world svg{display:block;width:100%;height:auto;background:#dce7eb;border-radius:10px}
+    .foot-world{padding:8px 0;break-inside:avoid}.foot-world svg{display:block;width:100%;height:auto;background:#e8eef0;border-radius:10px}
     .foot-world path{fill:#eeebe2;stroke:#b7bdb6;stroke-width:.45;vector-effect:non-scaling-stroke}
-    .foot-world path.visited{fill:url(#foot-land-gradient)}.foot-world path.selected{fill:url(#foot-land-gradient);stroke:#516e95}
+    .foot-world path.visited{fill:url(#foot-land-gradient);stroke:#536f90;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}.foot-world path.selected{fill:url(#foot-land-gradient);stroke:#3e6083;stroke-width:1.65}
     .foot-world .foot-pin-count{fill:#fffaf1;font-size:6px;font-weight:800;text-anchor:middle}
     .foot-world-caption{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
-    .foot-print-swatch{display:inline-block;width:12px;height:10px;background:linear-gradient(135deg,#d3e0ec,#94afc9);border:1px solid #687e9b;border-radius:2px;margin-right:5px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    .foot-print-swatch{display:inline-block;width:12px;height:10px;background:linear-gradient(135deg,#b9dcf1,#6e91b9);border:1px solid #687e9b;border-radius:2px;margin-right:5px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
     
 .foot-world [data-a]{cursor:pointer}
 .foot-world .foot-world-pin .pin-outline{fill:#879fbc;stroke:#3f567a;stroke-width:.9;stroke-linejoin:round}
@@ -2602,6 +2604,10 @@ const act={
   deleteSelectedListPhotos:(_value,button)=>deleteSelectedListPhotos(button),
   hv:v=>{S.hv=v;S.fmap=null;render()},
   fadd:openFootAdd,
+  showFootCountry:code=>{
+    S.fc=code;S.ft=null;S.footCluster=null;S.footPan=null;render();
+    document.getElementById('foot-country-'+code)?.scrollIntoView({block:'start'});
+  },
   locateFootCountry:code=>{
     S.fc=code;S.ft=null;S.footCluster=null;S.footPan=null;render();
     document.querySelector('.foot-world')?.scrollIntoView({block:'start'});
@@ -2973,8 +2979,8 @@ document.addEventListener('keydown',ev=>{
   if((ev.key=='Enter'||ev.key==' ')&&t.getAttribute&&t.getAttribute('role')=='button'){ev.preventDefault();t.click()}
 });
 document.addEventListener('keydown',ev=>{
-  const group=ev.target.closest?.('[data-a="footCluster"]');
-  if(group&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();act.footCluster(group.dataset.v)}
+  const group=ev.target.closest?.('[data-a="footCluster"],[data-a="showFootCountry"]');
+  if(group&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();act[group.dataset.a](group.dataset.v)}
 });
 let footprintDrag=null,footprintDragEnded=0;
 document.addEventListener('pointerdown',event=>{
