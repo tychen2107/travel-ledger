@@ -1794,7 +1794,7 @@ async function previewRestore(files,button){
 }
 function showRestorePreview(){
   const {trips,footprints,errors}=S.restorePreview;
-  sheet2(`<h3>還原備份</h3><p class="sub">勾選要還原的旅程。每一趟會建立新的旅程和分享連結。</p>
+  sheet2(`<h3>還原備份</h3><p class="sub">勾選要還原的旅程。請先用 Google 登入，每一趟都會另存為受保護的副本。原旅程不變，舊旅伴和連結不會自動取得副本權限。</p>
     ${errors.length?`<p class="sub">略過 ${esc(errors.join('、'))}</p>`:''}
     ${trips.map(({entry,done},i)=>`<label class="chk"><input class="restore-trip" type="checkbox" value="${i}" ${done?'disabled':'checked'}><span><b>${esc(entry.trip.name)}</b><br><small>${done?'已還原':esc([fmtRange(entry.trip.start,entry.trip.end),backupList(entry.expenses).length+' 筆帳目',backupList(entry.photos).length+' 張照片'].filter(Boolean).join(' · '))}</small></span></label>`).join('')}
     ${footprints.length?'<label class="chk"><input id="restore-foot" type="checkbox" checked>一起還原備份內的足跡</label>':''}
@@ -1837,14 +1837,28 @@ function prepareRestoredTrip(entry,uid){
   if(trip.photoBytes>PHCAP)throw new Error('這趟旅程的照片超過容量上限');
   return {trip,groups,privateLists,photos};
 }
+function ensureRestoreAccount(uid){
+  const current=auth.currentUser;
+  if(!uid||!S.user||S.user.uid!==uid||S.user.isAnonymous||!current||current.uid!==uid||current.isAnonymous)
+    throw new Error('請使用 Google 登入，才能還原受保護的旅程。');
+}
 async function restoreTripCopy(entry,uid){
+  ensureRestoreAccount(uid);
   const {trip,groups,privateLists,photos}=prepareRestoredTrip(entry,uid);
-  const root=doc(collection(db,'trips')),personal=uid?doc(db,'users',uid,'plists',root.id):null;
+  // Historical backup files carry trip content, never authorization for a new copy.
+  for(const field of ['ownerUid','ownerSid','inviteCode','shareEpoch','shareEnabled','restoreDraft','displayNames','grants','slots','requests','shareRefs']){
+    delete trip[field];
+  }
+  const ownerSid=trip.members.some(m=>m.id===entry.me&&!m.left)?entry.me:trip.members.find(m=>!m.left)?.id;
+  if(!ownerSid)throw new Error('備份缺少可用的建立者名額');
+  if(photos.some(p=>p.parent!=='privateLists'&&p.photo.data.length>=300000))
+    throw new Error('備份內有照片超過新版單張上限，請先保留原備份，另用不含照片的備份還原。');
+  const root=doc(collection(db,'secureTrips')),personal=doc(db,'secureUsers',uid,'plists',root.id);
   const writes=[];
   for(const [group,rows] of Object.entries(groups)){
     for(const {id,data} of rows)writes.push({ref:doc(root,group,id),data});
   }
-  if(personal)writes.push({ref:personal,data:{lists:privateLists}});
+  writes.push({ref:personal,data:{lists:privateLists}});
   for(const {parent,id,photo} of photos){
     const parentRef=parent==='privateLists'?personal:doc(root,...parent.split('/'));
     writes.push({ref:doc(parentRef,'files',id),data:photo});
@@ -1859,17 +1873,20 @@ async function restoreTripCopy(entry,uid){
   if(chunk.length)chunks.push(chunk);
   const committed=[];
   try{
-    await setDoc(root,{...trip,deleted:true});
+    ensureRestoreAccount(uid);
+    await setDoc(root,{...trip,deleted:true,ownerUid:uid,ownerSid,restoreDraft:true});
     committed.push(root);
     for(const part of chunks){
+      ensureRestoreAccount(uid);
       const batch=writeBatch(db);
       for(const {ref,data} of part)batch.set(ref,data);
       await batch.commit();
       committed.push(...part.map(({ref})=>ref));
     }
+    ensureRestoreAccount(uid);
     const publish=writeBatch(db);
-    publish.update(root,{deleted:false});
-    if(uid)publish.set(doc(db,'users',uid),{trips:arrayUnion({id:root.id,name:trip.name})},{merge:true});
+    publish.update(root,{deleted:false,restoreDraft:false});
+    publish.set(doc(db,'secureUsers',uid),{trips:arrayUnion({id:root.id,name:trip.name})},{merge:true});
     await publish.commit();
   }catch(e){
     let cleanupFailed=false;
@@ -1880,12 +1897,7 @@ async function restoreTripCopy(entry,uid){
     if(cleanupFailed)throw new Error('部分暫存資料無法清理，原旅程未變更（'+(e.code||e.message)+'）');
     throw e;
   }
-  if(!personal&&privateLists.length)ls('tl_pl_'+root.id,JSON.stringify(privateLists));
-  if(trip.members.some(m=>m.id===entry.me))ls('tl_me_'+root.id,entry.me);
-  if(!S.local.some(t=>t.id===root.id)){
-    S.local.push({id:root.id,name:trip.name});ls('tl_trips',JSON.stringify(S.local));
-  }
-  return root.id;
+  return {id:root.id,uid};
 }
 function validFootprint(p){
   return backupObject(p)&&typeof p.n==='string'&&(footHasLocation(p)||(p.la==null&&p.lo==null));
@@ -1922,6 +1934,13 @@ async function restoreSelected(button){
   const preview=S.restorePreview,uid=S.user?.uid,includeFoot=!!$('#restore-foot')?.checked;
   const chosen=[...document.querySelectorAll('.restore-trip:checked')].map(el=>preview.trips[+el.value]);
   if(!chosen.length&&!includeFoot)return toast('請先選擇要還原的旅程或足跡');
+  if(chosen.length){
+    try{ensureRestoreAccount(uid)}
+    catch(error){
+      const status=$('#restore-status');if(status)status.textContent=error.message;
+      toast(error.message);return;
+    }
+  }
   S.backupOperation=true;
   button.disabled=true;
   const failures=[];
@@ -1933,10 +1952,27 @@ async function restoreSelected(button){
       catch(e){failures.push(row.entry.trip.name+'：'+(e.code||e.message))}
     }
     if(includeFoot){
-      const copies=new Map(preview.trips.filter(row=>row.done).map(row=>[row.entry,row.done]));
-      const merged=mergeRestoredFootprints(footCache(),preview.footprints,copies);
+      // Standalone/manual footprints remain in the original store. Attached
+      // footprints follow their new protected trip and appear in the same map.
+      const copies=new Map(preview.trips.filter(row=>row.done?.uid===uid).map(row=>[row.entry,row.done.id]));
       try{
-        let saved=merged;
+        if(copies.size){
+          ensureRestoreAccount(uid);
+          const newFoot=mergeRestoredFootprints({},preview.footprints,copies);
+          const points=Object.fromEntries([...copies.values()].filter(id=>newFoot[id]).map(id=>[id,newFoot[id]]));
+          if(Object.keys(points).length){
+            const ref=doc(db,'secureUsers',uid,'meta','foot');
+            await runTransaction(db,async tx=>{
+              ensureRestoreAccount(uid);
+              const previous=(await tx.get(ref)).data()?.trips||{};
+              const additions=Object.fromEntries(Object.entries(points).filter(([id])=>!Object.hasOwn(previous,id)));
+              if(Object.keys(additions).length)tx.set(ref,{trips:{...previous,...additions}},{merge:true});
+            });
+          }
+        }
+      }catch(e){failures.push('旅程足跡：'+(e.code||e.message))}
+      try{
+        let saved=mergeRestoredFootprints(footCache(),preview.footprints,new Map());
         if(uid){
           const ref=doc(db,'users',uid,'meta','foot');
           saved=await runTransaction(db,async tx=>{
@@ -1945,13 +1981,13 @@ async function restoreSelected(button){
             for(const [id,value] of Object.entries(cloud)){
               if((value.t||0)>(newer[id]?.t||0))newer[id]=value;
             }
-            const next=mergeRestoredFootprints(newer,preview.footprints,copies);
-            tx.set(ref,{trips:next});
+            const next=mergeRestoredFootprints(newer,preview.footprints,new Map());
+            tx.set(ref,{trips:next},{merge:true});
             return next;
           });
         }
-        ls('tl_foot',JSON.stringify(saved));
-      }catch(e){failures.push('足跡：'+(e.code||e.message))}
+        if(S.user?.uid===uid)ls('tl_foot',JSON.stringify(saved));
+      }catch(e){failures.push('其他足跡：'+(e.code||e.message))}
     }
     render();
     if($('#restore-status')){
