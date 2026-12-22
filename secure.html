@@ -251,7 +251,8 @@ const allTrips=()=>{const m=new Map();[...S.local,...S.cloud].forEach(t=>m.set(t
 const ID=/^[A-Za-z0-9_-]{1,120}$/, TOKEN=/^[A-Za-z0-9_-]{32,64}$/;
 const access={seq:0,un:[],mode:null};
 const owner=()=>!!S.user && !S.user.isAnonymous && S.trip?.ownerUid===S.user.uid;
-const canShare=()=>!!S.trip && !S.trip.deleted && S.trip.shareEnabled!==false && (owner()||!!access.grant);
+const canPreviewShare=()=>!!S.trip && !S.trip.deleted && (owner()||!!access.grant);
+const canShare=()=>canPreviewShare() && S.trip.shareEnabled!==false;
 const tripDoc=(id=S.tid)=>doc(db,'secureTrips',id);
 const ownGrant=(id,uid)=>doc(db,'secureTrips',id,'grants',uid);
 const ownRequest=(id,uid)=>doc(db,'secureTrips',id,'requests',uid);
@@ -261,7 +262,7 @@ const privateCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v
 const expiry=()=>Timestamp.fromMillis(Date.now()+7*86400000);
 function accessReset(){
   access.un.forEach(f=>f());access.un=[];access.mode=null;access.token=null;access.req=false;
-  access.grant=null;access.public=null;access.publicDay=null;access.error='';access.seq++;S.pcache={};closeSheet();closeSheet2();
+  access.grant=null;access.public=null;access.publicDay=null;access.shareDraft=null;access.shareRows=null;access.error='';access.seq++;S.pcache={};closeSheet();closeSheet2();
 }
 function accessBlock(message){
   closeSheet();closeSheet2();[S.u2,S.u3,S.u4,S.u5,S.u6,S.u7].forEach(f=>f?.());
@@ -322,21 +323,24 @@ function publicView(){
   const head='<header><button class="g" data-a="home" aria-label="首頁">←</button><h1><span class="br">唯讀行程</span></h1><span class="badge">唯讀</span></header>';
   if(!info)return head+'<main><div class="card sub">'+
     (info===null?'載入中…':'這個分享已關閉、過期，或目前無法讀取。')+'</div></main>';
-  const rows=sharedRows(info.itinerary),days=[...new Set(rows.map(r=>r.date))];
-  if(!days.length)return head+'<main><div class="card sub">這個連結沒有可顯示的景點。</div></main>';
-  const cur=days.includes(access.publicDay)?access.publicDay:days[0];
+  return head+'<main>'+publicItinerary(info.itinerary,access.publicDay,'publicDay')+'</main>';
+}
+function publicItinerary(raw,selectedDay,dayAction){
+  const rows=sharedRows(raw),days=[...new Set(rows.map(r=>r.date))];
+  if(!days.length)return '<div class="card sub">這個連結沒有可顯示的景點。</div>';
+  const cur=days.includes(selectedDay)?selectedDay:days[0];
   const current=rows.filter(r=>r.date===cur),col=PAL[days.indexOf(cur)%PAL.length];
   const chips='<div class="chips" aria-label="行程日期">'+days.map((d,i)=>
-    '<button class="'+(d===cur?'':'g')+'" data-a="publicDay" data-v="'+esc(d)+'" aria-pressed="'+(d===cur)+'">D'+(i+1)+' '+esc(md(d))+'</button>').join('')+'</div>';
-  return head+'<main>'+chips+'<div class="sub" style="margin:0 4px 8px"><b>'+esc(dayLabel(cur))+'</b> · '+current.length+' 個景點</div>'+
+    '<button class="'+(d===cur?'':'g')+'" data-a="'+dayAction+'" data-v="'+esc(d)+'" aria-pressed="'+(d===cur)+'">D'+(i+1)+' '+esc(md(d))+'</button>').join('')+'</div>';
+  return chips+'<div class="sub" style="margin:0 4px 8px"><b>'+esc(dayLabel(cur))+'</b> · '+current.length+' 個景點</div>'+
     current.map((p,i)=>'<div class="card" style="padding:10px 12px"><div class="row" style="margin:0;gap:6px"><span class="num" style="background:'+col+'">'+(i+1)+'</span><div class="stp"><b>'+esc(p.name)+'</b>'+
-      (p.time?'<div class="sub">'+esc(p.time)+'</div>':'')+'</div></div></div>').join('')+'</main>';
+      (p.time?'<div class="sub">'+esc(p.time)+'</div>':'')+'</div></div></div>').join('');
 }
 function pickCount(){
   const root=$('#sharePickList');if(!root)return;
   const all=root.querySelectorAll('[data-share-index]'),n=root.querySelectorAll('[data-share-index]:checked').length;
   $('#sharePickCount').textContent='已選 '+n+' / '+all.length;
-  $('#sharePublish').disabled=!n;
+  const b=$('#sharePreviewButton');if(b)b.disabled=!n;
 }
 document.addEventListener('change',e=>{if(e.target.matches('[data-share-index]'))pickCount();});
 function lockedView(){
@@ -441,11 +445,12 @@ async function approveAccess(uid){
 function shareMenu(){
   if(!S.trip||S.trip.deleted)return;
   sheet('<h3>分享</h3>'+ (owner()?'<div class="btns"><button class="g" data-a="inviteLink">邀請旅伴</button></div>':'')+
-    (canShare()?'<div class="btns"><button data-a="pickShare">分享唯讀行程</button></div>':'<p class="sub">此旅程已關閉唯讀分享。</p>')+
+    (canShare()?'<div class="btns"><button data-a="pickShare">分享唯讀行程</button></div>':'<p class="sub">此旅程已關閉唯讀分享。</p>'+(canPreviewShare()?'<div class="btns"><button class="g" data-a="pickShare">試看訪客預覽</button></div>':''))+
     ((owner()||canShare())?'<div class="btns"><button class="g" data-a="manageShares">管理唯讀分享</button></div>':''));
 }
 function pickShare(){
-  if(!canShare())return;
+  if(!canPreviewShare())return;
+  access.shareDraft=null;
   const rows=(S.stops||[]).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date||'')&&x.name).sort((a,b)=>(a.date+(a.time||'99:99')).localeCompare(b.date+(b.time||'99:99')));
   if(!rows.length)return sheet('<h3>分享唯讀行程</h3><p>先為景點排上日期，就可以在這裡選擇分享的內容。</p>');
   access.shareRows=rows;
@@ -455,16 +460,49 @@ function pickShare(){
     previous=s.date;
     return heading+'<label class="chk"><input type="checkbox" data-share-index="'+i+'" checked> '+esc((s.time?s.time+' ':'')+s.name)+'</label>';
   }).join('');
-  sheet('<h3>分享唯讀行程</h3><p class="sub">已排日期的景點預設全選，取消不想分享的就好。未排日期的景點、備註、訂位和帳目不會公開。</p>'+
+  sheet('<div id="shareSelection"><h3>分享唯讀行程</h3><p class="sub">已排日期的景點預設全選，取消不想分享的就好。這個唯讀連結只顯示所選的日期、時間和景點名稱；未排日期的景點、備註、訂位和帳目不包含在內。</p>'+
+    (canShare()?'':'<p class="sub">目前唯讀分享已關閉，這裡只能預覽。</p>')+
     '<div class="row"><span class="sub" id="sharePickCount" aria-live="polite"></span><span><button class="g" data-a="sharePickToggle" data-v="all">全選</button> <button class="g" data-a="sharePickToggle" data-v="none">全不選</button></span></div>'+
-    '<div id="sharePickList">'+picks+'</div><div class="btns"><button class="g" data-a="close">取消</button><button id="sharePublish" data-a="publishShare">產生唯讀連結</button></div>');
+    '<div id="sharePickList">'+picks+'</div><div class="btns"><button class="g" data-a="close">取消</button><button id="sharePreviewButton" data-a="showSharePreview">先看訪客預覽</button></div></div><div id="shareDraftPreview" hidden></div>');
   pickCount();
 }
+function shareItinerary(current=false){
+  const byId=current?new Map((S.stops||[]).map(s=>[s.id,s])):null;
+  const rows=[...document.querySelectorAll('#sharePickList [data-share-index]:checked')].map(el=>access.shareRows?.[+el.dataset.shareIndex]).filter(Boolean);
+  const selected=current?rows.map(row=>byId.get(row.id)).filter(Boolean):rows;
+  return JSON.stringify(selected.map(({date,time,name})=>({date,time:time||'',name})));
+}
+function showSharePreview(){
+  if(!canPreviewShare()||!$('#shareSelection'))return;
+  const text=shareItinerary(true);
+  if(text!==shareItinerary()){pickShare();return toast('景點已變更，請重新選擇及預覽。');}
+  if(!sharedRows(text).length)return toast('請至少選一個景點');
+  if(new Blob([text]).size>16000)return toast('景點太多，請少選幾個');
+  access.shareDraft={text,tid:S.tid,seq:access.seq,day:null,epoch:S.trip.shareEpoch||'initial',enabled:canShare()};
+  $('#shareSelection').hidden=true;
+  $('#shareDraftPreview').hidden=false;
+  drawSharePreview();
+  $('#sharePreviewTitle').focus();
+  $('#sbody').scrollTop=0;
+}
+function drawSharePreview(){
+  const draft=access.shareDraft,target=$('#shareDraftPreview');
+  if(!draft||!target||target.hidden||draft.tid!==S.tid||draft.seq!==access.seq||!canPreviewShare())return;
+  const enabled=canShare();
+  target.innerHTML='<h3 id="sharePreviewTitle" tabindex="-1">訪客預覽</h3><p class="sub">'+
+    (enabled?'這份預覽尚未建立連結。確認後，拿到連結的人就能看到下方內容。':'目前唯讀分享已關閉。這只是本機預覽，不能建立或複製連結。')+
+    '</p><section aria-label="朋友會看到的行程">'+publicItinerary(draft.text,draft.day,'shareDraftDay')+
+    '</section><div class="btns"><button class="g" data-a="backToSharePick">返回選景點</button>'+
+    (enabled?'<button data-a="publishShare">產生唯讀連結</button>':'')+'</div>';
+}
 async function publishShare(){
-  if(!canShare())return;
-  const rows=[...document.querySelectorAll('[data-share-index]:checked')].map(el=>access.shareRows?.[+el.dataset.shareIndex]).filter(Boolean);
-  if(!rows.length)return toast('請至少選一個景點');
-  const text=JSON.stringify(rows.map(({date,time,name})=>({date,time:time||'',name})));
+  const draft=access.shareDraft;
+  if(!draft||draft.seq!==access.seq||draft.tid!==S.tid||!$('#sheet.on #shareDraftPreview:not([hidden])'))return;
+  if(!canShare()){drawSharePreview();return toast('目前無法建立唯讀連結。');}
+  if(!draft.enabled||draft.epoch!==(S.trip.shareEpoch||'initial')||draft.text!==shareItinerary()||draft.text!==shareItinerary(true)){
+    pickShare();return toast('分享內容或權限已變更，請重新選擇及預覽。');
+  }
+  const text=draft.text;
   if(new Blob([text]).size>16000)return toast('景點太多，請少選幾個');
   const id=S.tid, uid=S.user.uid,code=privateCode(), epoch=S.trip.shareEpoch||'initial';
   const [ref,meta,pub]=shareDocs(id,code);
@@ -473,7 +511,7 @@ async function publishShare(){
   batch.set(meta,{tid:id,uid,epoch,admittedAt:owner()?null:access.grant.admittedAt});
   batch.set(pub,{title:'行程分享',itinerary:text,expiresAt:expiry()});
   await batch.commit();
-  if(S.tid===id)showShareLink('唯讀行程連結',makeUrl({view:code}),'任何拿到連結的人都能看你勾選的景點。連結 7 天後到期，可提前關閉。');
+  if(S.tid===id&&access.seq===draft.seq&&access.shareDraft===draft&&$('#sheet.on')){access.shareDraft=null;closeSheet();showShareLink('唯讀行程連結',makeUrl({view:code}),'任何拿到連結的人都能看你勾選的景點。連結 7 天後到期，可提前關閉。');}
 }
 async function manageShares(){
   if(!(owner()||canShare()))return;
@@ -2625,8 +2663,18 @@ function openSettings(){
 /* ---------- actions ---------- */
 const act={
   publicDay:date=>{if(access.mode==='public'&&sharedRows(access.public?.itinerary).some(r=>r.date===date)){access.publicDay=date;render();}},
+  showSharePreview,
+  backToSharePick:()=>{
+    if(!$('#shareSelection')||!$('#shareDraftPreview'))return;
+    access.shareDraft=null;$('#shareDraftPreview').hidden=true;$('#shareSelection').hidden=false;$('#sharePreviewButton').focus();
+  },
+  shareDraftDay:date=>{
+    const draft=access.shareDraft;if(!draft||!sharedRows(draft.text).some(r=>r.date===date))return;
+    draft.day=date;drawSharePreview();
+    $('#shareDraftPreview [aria-pressed="true"]')?.focus();
+  },
   sharePickToggle:mode=>{
-    if(!canShare())return;
+    if(!canPreviewShare())return;
     document.querySelectorAll('#sharePickList [data-share-index]').forEach(el=>{el.checked=mode==='all';});
     pickCount();
   },
@@ -2669,10 +2717,12 @@ const act={
     catch{input.focus();input.select();input.setSelectionRange(0,input.value.length);toast('請長按選取的文字複製');}
   },
   pickShare,
-  publishShare:async()=>{
+  publishShare:async(_unused,btn)=>{
     if(access.publishing)return;access.publishing=true;
+    const controls=[...($('#shareDraftPreview')?.querySelectorAll('button')||[])];controls.forEach(b=>{b.disabled=true;});
+    const before=btn?.textContent;if(btn)btn.textContent='建立中…';
     try{await publishShare();}catch(e){toast(userError(e,'此旅程目前不能分享。'));}
-    finally{access.publishing=false;}
+    finally{access.publishing=false;controls.forEach(b=>{b.disabled=false;});if(btn)btn.textContent=before;}
   },
   manageShares,
   toggleSharePolicy:async()=>{
