@@ -1648,7 +1648,8 @@ function openStop(id){
   <input id="stn" placeholder="路線備註，例如：搭 3 號線" value="${esc(p.tnote||'')}">
   <label>連結（一行一個，可寫「名稱 網址」）</label><textarea id="sl" rows="3" placeholder="例如：門票 https://...">${esc((p.links||[]).map(l=>l.t+' '+l.u).join('\n'))}</textarea>
   <label>照片（門票、憑證、截圖）</label><div id="pbox"></div>
-  <div class="btns">${p.id?`<button class="d" data-a="delStop">刪除</button>`:`<button class="g" data-a="close">取消</button>`}<button data-a="saveStop">儲存</button></div>`);
+  <p id="stopSaveStatus" class="sub" role="status" aria-live="polite" hidden></p>
+  <div class="btns">${p.id?`<button class="d" data-a="delStop">刪除</button>`:`<button class="g" data-a="closeStop">取消</button>`}<button data-a="saveStop">儲存</button></div>`);
   phLoad(p.id?['secureTrips',S.tid,'stops',p.id]:null);
 }
 function openInfo(id){
@@ -1708,14 +1709,18 @@ async function phCount(ref,dBytes,dCount,item){
   try{await updateDoc(doc(db,'secureTrips',ref[1]),{photoBytes:increment(dBytes)})}catch(e){}
   if(!item){try{await updateDoc(doc(db,...ref),{pc:increment(dCount)})}catch(e){}}
 }
-async function phSave(ref,item,extra,photoState=S.ph,author=S.me){
+async function phSave(ref,item,extra,photoState=S.ph,author=S.me,keepPending=false){
   const pend=photoState?.pend||[];if(!pend.length)return 0;
   let b=0,ok=0;
   for(const f of pend){
-    try{await addDoc(collection(db,...ref,'files'),{data:f.data,w:f.w,h:f.h,n:f.n,by:author||null,...(item?{item}:{}),...(extra||{}),ts:serverTimestamp()});b+=f.n;ok++}
+    try{
+      const stored=await addDoc(collection(db,...ref,'files'),{data:f.data,w:f.w,h:f.h,n:f.n,by:author||null,...(item?{item}:{}),...(extra||{}),ts:serverTimestamp()});
+      b+=f.n;ok++;
+      if(keepPending){photoState.ex.push({...f,id:stored.id});S.pcache[stored.id]=f.data}
+    }
     catch(e){toast(e.code=='permission-denied'?'沒有權限：請先把 Firestore 規則換成最新版（照片需要）':'照片上傳失敗：'+(e.code||e.message));break}
   }
-  photoState.pend=[];
+  photoState.pend=keepPending?pend.slice(ok):[];
   if(ok)await phCount(ref,b,ok,item);
   return ok;
 }
@@ -3021,20 +3026,81 @@ const act={
   pick:i=>{const x=S.sr[+i];if(!x)return;applyLoc({lat:+x.lat,lng:+x.lon},'已選位置：'+x.display_name.split(',').slice(0,3).join(','))},
   bwho:v=>{S.bw.has(v)?S.bw.delete(v):S.bw.add(v);$('#bwho').innerHTML=whoChips()},
   allf:(v,el)=>{S.allF=el.checked;S.map=null;render()},
+  closeStop:()=>{
+    if(S.sf?.saving)return;
+    if(S.sf?.protect&&!confirm('關閉會清除還沒儲存的內容。確定離開嗎？'))return;
+    closeSheet();
+  },
   saveStop:async()=>{
+    const sf=S.sf, status=$('#stopSaveStatus');
+    if(!sf||!status||sf.saving)return;
+    const say=message=>{if(status.isConnected){status.hidden=false;status.textContent=message}};
     const name=$('#sn').value.trim();if(!name)return toast('請輸入景點名稱');
+    if(navigator.onLine===false){
+      sf.protect=true;
+      say('目前沒有網路，內容還在。連線後再按一次「儲存」。');
+      return;
+    }
     const date=$('#sd').value,links=parseLinks($('#sl').value);
-    let {lat,lng}=S.sf;
+    let {lat,lng}=sf;
     if(lat==null)for(const l of links){const c=parseCoords(l.u);if(c){lat=c[0];lng=c[1];break}}
-    const data={name,date,time:$('#stm').value,note:$('#sm').value.trim(),addr:$('#sa').value.trim(),lat,lng,gurl:S.sf.gurl||null,mode:$('#smd').value,mins:+$('#smn').value||null,tnote:$('#stn').value.trim(),links};
+    const data={name,date,time:$('#stm').value,note:$('#sm').value.trim(),addr:$('#sa').value.trim(),lat,lng,gurl:sf.gurl||null,mode:$('#smd').value,mins:+$('#smn').value||null,tnote:$('#stn').value.trim(),links};
+    const tid=S.tid,uid=auth.currentUser?.uid,photos=S.ph,author=S.me;
+    const current=()=>S.sf===sf&&S.tid===tid&&auth.currentUser?.uid===uid&&status.isConnected&&$('#sheet').classList.contains('on');
+    let textSaved=false;
+    sf.saving=true;
+    const controls=[...$('#sbody').querySelectorAll('input,select,textarea,button')].filter(el=>!el.disabled);
+    controls.forEach(el=>el.disabled=true);
+    const pbox=$('#pbox');pbox.inert=true;
+    let slow=false;
+    const progress=()=>{
+      if(!current())return;
+      say(navigator.onLine===false
+        ? '連線中斷，正在等待網路恢復，內容仍保留在此。'
+        : slow ? '還在等候雲端確認，請先留在這頁，不用重按。' : '儲存中…');
+    };
+    const timer=setTimeout(()=>{slow=true;progress()},5000);
+    window.addEventListener('offline',progress);window.addEventListener('online',progress);
+    progress();
     try{
-      let sid=S.sf.id;
-      if(sid)await updateDoc(doc(db,'secureTrips',S.tid,'stops',sid),data);
-      else sid=(await addDoc(collection(db,'secureTrips',S.tid,'stops'),{...data,visited:{},ts:serverTimestamp()})).id;
-      await phSave(['secureTrips',S.tid,'stops',sid]);
-      if(date){ls('tl_date_'+S.tid,date);S.day=date}
+      let sid=sf.id;
+      if(sid)await updateDoc(doc(db,'secureTrips',tid,'stops',sid),data);
+      else{
+        const ref=sf.newRef??=doc(collection(db,'secureTrips',tid,'stops'));
+        await runTransaction(db,async tx=>{
+          const prior=await tx.get(ref);
+          if(prior.exists())tx.update(ref,data);
+          else tx.set(ref,{...data,visited:{},ts:serverTimestamp()});
+        });
+        sid=ref.id;
+      }
+      sf.id=sid;textSaved=true;
+      if(!current())return;
+      const refs=['secureTrips',tid,'stops',sid];
+      if(photos){photos.ref=refs;await phSave(refs,null,null,photos,author,true)}
+      if(!current())return;
+      if(photos?.pend.length){
+        sf.protect=true;
+        renderPh();
+        const message='景點已儲存，但還有照片未上傳。照片和內容都保留了，連線後可再按「儲存」。';
+        say(message);
+        return;
+      }
+      if(date){ls('tl_date_'+tid,date);S.day=date}
+      sf.protect=false;
       closeSheet();
-    }catch(e){toast('儲存失敗：'+(e.code||e.message))}
+    }catch(e){
+      if(current()){
+        sf.protect=true;
+        say(textSaved?'景點已儲存，附件還沒完成。你可以留在這頁再試。':
+          '這次沒有收到儲存確認，輸入仍在。請確認網路連線後再試。');
+      }
+    }finally{
+      sf.saving=false;
+      clearTimeout(timer);
+      window.removeEventListener('offline',progress);window.removeEventListener('online',progress);
+      if(status.isConnected){controls.forEach(el=>el.disabled=false);pbox.inert=false}
+    }
   },
   delStop:async()=>{
     if(!confirm('確定刪除這個景點？'))return;
@@ -3327,7 +3393,11 @@ document.addEventListener('click',event=>{
 },true);
 
 document.addEventListener('click',ev=>{
-  if(ev.target.id=='sheet'){closeSheet();return}
+  if(ev.target.id=='sheet'){
+    if(S.sf?.saving&&$('#stopSaveStatus'))return;
+    if(S.sf?.protect&&$('#stopSaveStatus')&&!confirm('關閉會清除還沒儲存的內容。確定離開嗎？'))return;
+    closeSheet();return
+  }
   if(ev.target.id=='sheet2'){closeSheet2();return}
   const t=ev.target.closest('[data-a]');
   if(t)act[t.dataset.a]?.(t.dataset.v,t);
