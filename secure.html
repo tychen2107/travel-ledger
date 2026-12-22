@@ -1427,6 +1427,95 @@ function airportsOn(d){
 }
 const hotelOn=d=>hotels().find(h=>h.d1&&h.d2&&h.d1<=d&&d<h.d2)||null;
 const hotelPrev=d=>hotels().find(h=>h.d1&&h.d2&&h.d1<d&&d<=h.d2)||null;
+const offlinePlace=value=>typeof value==='string'?value.replace(/(?:https?:\/\/|www\.)\S+/gi,'').trim():'';
+function offlineCardHotel(day){
+  const hotel=hotelOn(day),place=offlinePlace(hotel?.addr);
+  return place?{name:String(hotel.name||'住宿'),place}:null;
+}
+function offlineCardStops(day){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day||''))return [];
+  return sortedStops().filter(p=>p.date===day&&typeof p.name==='string'&&p.name.trim()).map(p=>({
+    name:p.name.trim(),time:/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time||'')?p.time:'',
+    place:offlinePlace(p.addr)
+  }));
+}
+const OFFLINE_FONT='"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif';
+function offlineCardPNG(day,trip,stops,lodging){
+  const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+  if(!ctx)throw Error('這個瀏覽器不能產生圖片。');
+  const w=420, ratio=2, px=28, inner=w-2*px;
+  const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh-Hant',{granularity:'grapheme'}):null;
+  const text=(line,x,y,color)=>{ctx.fillStyle=color;ctx.fillText(line,x,y);};
+  const font=(s,bold=false)=>{ctx.font=(bold?'700 ':'400 ')+s+'px '+OFFLINE_FONT};
+  function wrapped(value,max){
+    const normalized=String(value).replace(/\s+/g,' ').trim();
+    const glyphs=segmenter?Array.from(segmenter.segment(normalized),s=>s.segment):Array.from(normalized);
+    const lines=[];let line='';
+    for(const g of glyphs){
+      if(line&&ctx.measureText(line+g).width>max){lines.push(line.trimEnd());line=g.trimStart();}
+      else line+=g;
+    }
+    if(line)lines.push(line);
+    return lines;
+  }
+  function round(x,y,ww,h,r,f){
+    ctx.fillStyle=f;ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+ww,y,x+ww,y+h,r);ctx.arcTo(x+ww,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+ww,y,r);ctx.closePath();ctx.fill();
+  }
+  font(20,true);const heading=wrapped(trip,inner-24);
+  const top=119+heading.length*27;
+  const rows=(lodging?[...stops,{...lodging,time:'今晚住宿',hotel:true}]:stops).map((p,i)=>{
+    font(21,true);const name=wrapped(p.name,inner-91);
+    font(16);const place=p.place?wrapped(p.place,inner-91):[];
+    return {...p,i,name,place,height:Math.max(71,32+name.length*27+place.length*22)};
+  });
+  const h=top+rows.reduce((sum,r)=>sum+r.height+9,0)+42;
+  if(h*ratio>8192)throw Error('這一天的景點太多，無法存成一張清楚的圖片。');
+  canvas.width=w*ratio;canvas.height=h*ratio;ctx.scale(ratio,ratio);ctx.textBaseline='alphabetic';
+  ctx.fillStyle='#f4eee6';ctx.fillRect(0,0,w,h);
+  round(12,12,w-24,h-24,19,'#fffaf3');
+  for(let y=21;y<h-16;y+=18){for(let x=21;x<w-17;x+=18){if((x+y)%36===24){ctx.fillStyle='#e8d9ca';ctx.fillRect(x,y,1,1);}}}
+  round(px,30,91,24,12,'#ebdfdc');
+  font(13,true);text('旅程空間',px+19,47,'#725f5b');
+  font(29,true);text('離線行程卡',px,85,'#4f433d');
+  font(20,true);heading.forEach((line,i)=>text(line,px,113+i*27,'#765e53'));
+  font(15);text(day+'（週'+'日一二三四五六'[new Date(day+'T00:00:00').getDay()]+'）',px,top-13,'#5f514b');
+  let y=top+6;
+  for(const row of rows){
+    round(px,y,inner,row.height,12,row.hotel?'#e9ebdf':row.i%2===0?'#f5eee6':'#f1ebe8');
+    font(14,true);text(row.time||'—',px+11,y+29,'#72554b');
+    font(21,true);row.name.forEach((line,i)=>text(line,px+75,y+29+i*27,'#4b403b'));
+    font(16);row.place.forEach((line,i)=>text(line,px+75,y+31+row.name.length*27+i*22,'#665a55'));
+    y+=row.height+9;
+  }
+  font(13);text(stops.length+' 個景點 · 圖片不會隨行程自動更新',px,h-24,'#675a53');
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('圖片產生失敗。')),'image/png'));
+}
+let offlineCardDraft=null,offlineCardBusy=false;
+addEventListener('pagehide',event=>{if(!event.persisted&&offlineCardDraft){URL.revokeObjectURL(offlineCardDraft.url);offlineCardDraft=null}});
+async function showOfflineCard(day,button){
+  if(offlineCardBusy||!S.trip||S.trip.deleted||!canPreviewShare()||day!==S.day)return;
+  const stops=offlineCardStops(day),lodging=offlineCardHotel(day);if(!stops.length&&!lodging)return toast('這天沒有可匯出的景點或住宿地址。');
+  const tid=S.tid,seq=access.seq;
+  offlineCardBusy=true;if(button)button.disabled=true;
+  try{
+    const blob=await offlineCardPNG(day,S.trip.name||'',stops,lodging);
+    if(S.tid!==tid||S.day!==day||access.seq!==seq||S.tab!=='plan'||!canPreviewShare()||S.trip?.deleted)return;
+    if(offlineCardDraft)URL.revokeObjectURL(offlineCardDraft.url);
+    const url=URL.createObjectURL(blob);
+    offlineCardDraft={blob,url,day,tid,seq};
+    sheet('<h3>離線行程卡</h3><p class="sub">下載後，不上網也能從手機下載資料夾打開。只包含當天景點、時間、地址，以及有填地址的今晚住宿。訂位編號、帳目和備註不會放進圖片。</p>'+
+      '<div class="btns" style="margin-bottom:12px"><button class="g" data-a="close">關閉</button><button data-a="downloadOfflineCard">下載 PNG</button></div>'+
+      '<img alt="這一天的離線行程卡預覽" src="'+esc(url)+'" style="display:block;width:100%;height:auto;border-radius:15px">');
+  }catch(e){toast(e?.message||'圖片產生失敗，請再試一次。');}
+  finally{offlineCardBusy=false;if(button)button.disabled=false;}
+}
+function downloadOfflineCard(){
+  const card=offlineCardDraft;
+  if(!card||card.tid!==S.tid||card.seq!==access.seq||!canPreviewShare())return;
+  const a=document.createElement('a');
+  a.href=card.url;a.download='離線行程卡-'+card.day+'.png';document.body.append(a);a.click();a.remove();
+  toast('已交給瀏覽器下載，可到下載資料夾查看。');
+}
 function planView(){
   const days=tripDays(),und=S.stops.some(p=>!p.date),fab=`<button class="fab" data-a="addStop">＋ 新增景點</button>`;
   if(!S.todayShortcut&&!days.length&&!S.stops.length)return `<div class="card sub">還沒有行程。到右上角「設定」填去程、回程日期，或到「機酒」新增機票，就會出現每一天；也可以直接按「＋」新增景點。</div>`+fab;
@@ -1467,7 +1556,8 @@ function planView(){
     const t=it.sub=='in'?b.t1:b.t2;
     return bcard(`<b>${it.sub=='in'?'入住':'退房'} · ${esc(b.name)}</b>`,'宿','#8a6a45',b,`${t?esc(t)+' · ':''}${esc(b.addr||'')}`);
   }).join(''):`<div class="card sub">${S.todayShortcut?'今天還沒排行程':'這天還沒有行程'}，按右下角「＋」新增。</div>`;
-  return chips+head+filt+mini+body+`<div class="sub" style="margin:4px 6px 0">勾選代表「我去過了」，只會顯示你自己的勾選。</div>`+fab;
+  const cardAction=cur!=='none'&&(sl.some(p=>typeof p.name==='string'&&p.name.trim())||offlineCardHotel(cur))?'<div class="row" style="justify-content:flex-end;margin:0 4px 10px"><button class="g" data-a="showOfflineCard" data-v="'+esc(cur)+'">存離線行程卡</button></div>':'';
+  return chips+head+cardAction+filt+mini+body+`<div class="sub" style="margin:4px 6px 0">勾選代表「我去過了」，只會顯示你自己的勾選。</div>`+fab;
 }
 const MAPOPT={minZoom:2,maxBounds:[[-85,-180],[85,180]],maxBoundsViscosity:1};
 function loadLeaflet(){
@@ -2903,6 +2993,7 @@ const act={
   addStop:()=>S.me?openStop():openWho(),
   editStop:id=>openStop(id),
   infoStop:id=>openInfo(id),
+  showOfflineCard,downloadOfflineCard,
   day:v=>{S.todayShortcut=false;S.day=v;S.map=null;render()},
   visit:async(id,el)=>{
     if(!S.me){el.checked=false;return openWho()}
