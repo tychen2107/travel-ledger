@@ -227,9 +227,61 @@ let S={bk:[],info:{},plists:null,slists:[],mapOpen:true,user:null,local:JSON.par
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)}
 const NOMEM=['fa','fn','sm','stn','fpn','hpn','fnt','hnt','lnn','sl','fln','hln','fnote'];
 function noMem(root){root.querySelectorAll('input,textarea').forEach(el=>{if(NOMEM.includes(el.id)||/^p_/.test(el.id)||el.classList.contains('sv')){el.setAttribute('autocomplete','off');el.setAttribute('autocorrect','off');el.setAttribute('spellcheck','false')}})}
-function sheet(h){$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'))}
+// Keep only one browser history guard per URL. The actual previous views
+// are session-only UI snapshots: no trip or account data is written to history.
+const backToken=Math.random().toString(36).slice(2),backSteps=[];
+let backURL=location.href,backArmed=false;
+const BACK_FIELDS=['hv','fy','fc','ft','footMapFocus','footCluster','footPan','tab','day','todayShortcut','flt','mapOpen','allF','stSc','stBy','historyOpen'];
+function backCapture(){
+  return {fields:Object.fromEntries(BACK_FIELDS.map(k=>[k,S[k]??null])),scroll:window.scrollY||0};
+}
+function backRouteChanged(){
+  backSteps.length=0;backURL=location.href;backArmed=history.state?.travelBack===backToken;
+}
+function backGuard(){
+  if(backURL!==location.href)backRouteChanged();
+  if(history.state?.travelBack===backToken){backArmed=true;return}
+  try{history.pushState({...history.state,travelBack:backToken},'',location.href);backArmed=true}catch{}
+}
+function backRemember(before){
+  const after=backCapture();
+  if(JSON.stringify(before.fields)===JSON.stringify(after.fields))return;
+  backGuard();backSteps.push(before);
+}
+function backRestore(previous){
+  Object.assign(S,previous.fields);
+  S.map=null;render();requestAnimationFrame(()=>window.scrollTo(0,previous.scroll));
+}
+function backResetFoot(){
+  backSteps.length=0;
+  Object.assign(S,{hv:'trips',fc:null,ft:null,footCluster:null,footPan:null,footMapFocus:false});
+  render();
+}
+function backPop(fallback){
+  // A different URL remains the original app's real trip/share navigation.
+  if(backURL!==location.href){backRouteChanged();fallback();return}
+  if(history.state?.travelBack===backToken){backArmed=true;return}
+  if(!backArmed){fallback();return}
+  backArmed=false;
+  if($('#sheet2').classList.contains('on')){closeSheet2();backGuard();return}
+  if($('#sheet').classList.contains('on')){
+    
+    closeSheet();backGuard();return;
+  }
+  if(backSteps.length){
+    backRestore(backSteps.pop());
+    if(backSteps.length||S.tid)backGuard();
+    return;
+  }
+  if(S.hv==='foot'&&!S.tid){backResetFoot();return}
+  if(S.tid){goHome(false);history.replaceState({},'','./');backRouteChanged();return}
+  // The visible home is already the app root. Do not open an old trip.
+  render();
+}
+
+function sheet(h){backGuard();$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'))}
 function closeSheet(){$('#sheet').classList.remove('on')}
-function sheet2(h){$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'))}
+function sheet2(h){backGuard();$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'))}
 function closeSheet2(){$('#sheet2').classList.remove('on')}
 
 /* ---------- trips list ---------- */
@@ -240,6 +292,7 @@ function addTrip(id,name){
 const allTrips=()=>{const m=new Map();[...S.local,...S.cloud].forEach(t=>m.set(t.id,t));return [...m.values()].reverse()};
 
 onAuthStateChanged(auth,u=>{
+  if(S.user?.uid!==u?.uid)backSteps.length=0;
   S.user=u;if(S.u1){S.u1();S.u1=null}
   subPriv();
   if(u)footPull();
@@ -380,7 +433,7 @@ async function dropSecureFromList(id){
 function openTrip(id,push=true,tab='plan',day=null){
   S.u2&&S.u2();S.u3&&S.u3();S.u4&&S.u4();S.u5&&S.u5();S.u6&&S.u6();S.u7&&S.u7();
   Object.assign(S,{tid:id,trip:null,exps:[],expensesLoaded:false,stopsLoaded:false,stops:[],bk:[],slists:[],map:null,tab,day,todayShortcut:!!day,sm:ls('tl_settlement_mode_'+id)==='twd'?'twd':'orig',flt:'all',me:ls('tl_me_'+id)});
-  if(push)try{history.pushState({tab,day},'','?t='+id)}catch(e){}
+  if(push)try{history.pushState({tab,day},'','?t='+id);backRouteChanged()}catch(e){}
   S.u2=onSnapshot(doc(db,'trips',id),d=>{
     if(!d.exists())S.trip=false;
     else{S.trip={id,...d.data()};if(S.me&&!(S.trip.members||[]).some(m=>m.id===S.me)){S.me=null;ls('tl_me_'+id,'')}addTrip(id,S.trip.name);footRecord()}
@@ -427,7 +480,7 @@ function goHome(push=true,deletedTrip=null){
   if(push)try{history.pushState({},'','./')}catch(e){}
   render();
 }
-window.addEventListener('popstate',()=>{const t=new URLSearchParams(location.search).get('t');t?openTrip(t,false,history.state?.tab,history.state?.day):goHome(false)});
+window.addEventListener('popstate',()=>backPop(()=>{const t=new URLSearchParams(location.search).get('t');t?openTrip(t,false,history.state?.tab,history.state?.day):goHome(false)}));
 
 /* ---------- calculations ---------- */
 const M=()=>S.trip.members;
@@ -1794,7 +1847,7 @@ async function previewRestore(files,button){
 }
 function showRestorePreview(){
   const {trips,footprints,errors}=S.restorePreview;
-  sheet2(`<h3>還原備份</h3><p class="sub">勾選要還原的旅程。請先用 Google 登入，每一趟都會另存為受保護的副本。原旅程不變，舊旅伴和連結不會自動取得副本權限。</p>
+  sheet2(`<h3>還原備份</h3><p class="sub">勾選要還原的旅程。每一趟會建立新的旅程和分享連結。</p>
     ${errors.length?`<p class="sub">略過 ${esc(errors.join('、'))}</p>`:''}
     ${trips.map(({entry,done},i)=>`<label class="chk"><input class="restore-trip" type="checkbox" value="${i}" ${done?'disabled':'checked'}><span><b>${esc(entry.trip.name)}</b><br><small>${done?'已還原':esc([fmtRange(entry.trip.start,entry.trip.end),backupList(entry.expenses).length+' 筆帳目',backupList(entry.photos).length+' 張照片'].filter(Boolean).join(' · '))}</small></span></label>`).join('')}
     ${footprints.length?'<label class="chk"><input id="restore-foot" type="checkbox" checked>一起還原備份內的足跡</label>':''}
@@ -1837,28 +1890,14 @@ function prepareRestoredTrip(entry,uid){
   if(trip.photoBytes>PHCAP)throw new Error('這趟旅程的照片超過容量上限');
   return {trip,groups,privateLists,photos};
 }
-function ensureRestoreAccount(uid){
-  const current=auth.currentUser;
-  if(!uid||!S.user||S.user.uid!==uid||S.user.isAnonymous||!current||current.uid!==uid||current.isAnonymous)
-    throw new Error('請使用 Google 登入，才能還原受保護的旅程。');
-}
 async function restoreTripCopy(entry,uid){
-  ensureRestoreAccount(uid);
   const {trip,groups,privateLists,photos}=prepareRestoredTrip(entry,uid);
-  // Historical backup files carry trip content, never authorization for a new copy.
-  for(const field of ['ownerUid','ownerSid','inviteCode','shareEpoch','shareEnabled','restoreDraft','displayNames','grants','slots','requests','shareRefs']){
-    delete trip[field];
-  }
-  const ownerSid=trip.members.some(m=>m.id===entry.me&&!m.left)?entry.me:trip.members.find(m=>!m.left)?.id;
-  if(!ownerSid)throw new Error('備份缺少可用的建立者名額');
-  if(photos.some(p=>p.parent!=='privateLists'&&p.photo.data.length>=300000))
-    throw new Error('備份內有照片超過新版單張上限，請先保留原備份，另用不含照片的備份還原。');
-  const root=doc(collection(db,'secureTrips')),personal=doc(db,'secureUsers',uid,'plists',root.id);
+  const root=doc(collection(db,'trips')),personal=uid?doc(db,'users',uid,'plists',root.id):null;
   const writes=[];
   for(const [group,rows] of Object.entries(groups)){
     for(const {id,data} of rows)writes.push({ref:doc(root,group,id),data});
   }
-  writes.push({ref:personal,data:{lists:privateLists}});
+  if(personal)writes.push({ref:personal,data:{lists:privateLists}});
   for(const {parent,id,photo} of photos){
     const parentRef=parent==='privateLists'?personal:doc(root,...parent.split('/'));
     writes.push({ref:doc(parentRef,'files',id),data:photo});
@@ -1873,20 +1912,17 @@ async function restoreTripCopy(entry,uid){
   if(chunk.length)chunks.push(chunk);
   const committed=[];
   try{
-    ensureRestoreAccount(uid);
-    await setDoc(root,{...trip,deleted:true,ownerUid:uid,ownerSid,restoreDraft:true});
+    await setDoc(root,{...trip,deleted:true});
     committed.push(root);
     for(const part of chunks){
-      ensureRestoreAccount(uid);
       const batch=writeBatch(db);
       for(const {ref,data} of part)batch.set(ref,data);
       await batch.commit();
       committed.push(...part.map(({ref})=>ref));
     }
-    ensureRestoreAccount(uid);
     const publish=writeBatch(db);
-    publish.update(root,{deleted:false,restoreDraft:false});
-    publish.set(doc(db,'secureUsers',uid),{trips:arrayUnion({id:root.id,name:trip.name})},{merge:true});
+    publish.update(root,{deleted:false});
+    if(uid)publish.set(doc(db,'users',uid),{trips:arrayUnion({id:root.id,name:trip.name})},{merge:true});
     await publish.commit();
   }catch(e){
     let cleanupFailed=false;
@@ -1897,7 +1933,12 @@ async function restoreTripCopy(entry,uid){
     if(cleanupFailed)throw new Error('部分暫存資料無法清理，原旅程未變更（'+(e.code||e.message)+'）');
     throw e;
   }
-  return {id:root.id,uid};
+  if(!personal&&privateLists.length)ls('tl_pl_'+root.id,JSON.stringify(privateLists));
+  if(trip.members.some(m=>m.id===entry.me))ls('tl_me_'+root.id,entry.me);
+  if(!S.local.some(t=>t.id===root.id)){
+    S.local.push({id:root.id,name:trip.name});ls('tl_trips',JSON.stringify(S.local));
+  }
+  return root.id;
 }
 function validFootprint(p){
   return backupObject(p)&&typeof p.n==='string'&&(footHasLocation(p)||(p.la==null&&p.lo==null));
@@ -1934,13 +1975,6 @@ async function restoreSelected(button){
   const preview=S.restorePreview,uid=S.user?.uid,includeFoot=!!$('#restore-foot')?.checked;
   const chosen=[...document.querySelectorAll('.restore-trip:checked')].map(el=>preview.trips[+el.value]);
   if(!chosen.length&&!includeFoot)return toast('請先選擇要還原的旅程或足跡');
-  if(chosen.length){
-    try{ensureRestoreAccount(uid)}
-    catch(error){
-      const status=$('#restore-status');if(status)status.textContent=error.message;
-      toast(error.message);return;
-    }
-  }
   S.backupOperation=true;
   button.disabled=true;
   const failures=[];
@@ -1952,27 +1986,10 @@ async function restoreSelected(button){
       catch(e){failures.push(row.entry.trip.name+'：'+(e.code||e.message))}
     }
     if(includeFoot){
-      // Standalone/manual footprints remain in the original store. Attached
-      // footprints follow their new protected trip and appear in the same map.
-      const copies=new Map(preview.trips.filter(row=>row.done?.uid===uid).map(row=>[row.entry,row.done.id]));
+      const copies=new Map(preview.trips.filter(row=>row.done).map(row=>[row.entry,row.done]));
+      const merged=mergeRestoredFootprints(footCache(),preview.footprints,copies);
       try{
-        if(copies.size){
-          ensureRestoreAccount(uid);
-          const newFoot=mergeRestoredFootprints({},preview.footprints,copies);
-          const points=Object.fromEntries([...copies.values()].filter(id=>newFoot[id]).map(id=>[id,newFoot[id]]));
-          if(Object.keys(points).length){
-            const ref=doc(db,'secureUsers',uid,'meta','foot');
-            await runTransaction(db,async tx=>{
-              ensureRestoreAccount(uid);
-              const previous=(await tx.get(ref)).data()?.trips||{};
-              const additions=Object.fromEntries(Object.entries(points).filter(([id])=>!Object.hasOwn(previous,id)));
-              if(Object.keys(additions).length)tx.set(ref,{trips:{...previous,...additions}},{merge:true});
-            });
-          }
-        }
-      }catch(e){failures.push('旅程足跡：'+(e.code||e.message))}
-      try{
-        let saved=mergeRestoredFootprints(footCache(),preview.footprints,new Map());
+        let saved=merged;
         if(uid){
           const ref=doc(db,'users',uid,'meta','foot');
           saved=await runTransaction(db,async tx=>{
@@ -1981,13 +1998,13 @@ async function restoreSelected(button){
             for(const [id,value] of Object.entries(cloud)){
               if((value.t||0)>(newer[id]?.t||0))newer[id]=value;
             }
-            const next=mergeRestoredFootprints(newer,preview.footprints,new Map());
-            tx.set(ref,{trips:next},{merge:true});
+            const next=mergeRestoredFootprints(newer,preview.footprints,copies);
+            tx.set(ref,{trips:next});
             return next;
           });
         }
-        if(S.user?.uid===uid)ls('tl_foot',JSON.stringify(saved));
-      }catch(e){failures.push('其他足跡：'+(e.code||e.message))}
+        ls('tl_foot',JSON.stringify(saved));
+      }catch(e){failures.push('足跡：'+(e.code||e.message))}
     }
     render();
     if($('#restore-status')){
@@ -2549,7 +2566,7 @@ const act={
     }catch(e){toast('結清失敗：'+(e.code||e.message))}
     finally{S.settling=false;render()}
   },
-  home:()=>goHome(),
+  home:()=>{closeSheet2();closeSheet();goHome(false);history.replaceState({},'','./');backRouteChanged()},
   newTrip:()=>location.assign('./secure.html?new=1'),
   close:closeSheet,
   set:()=>{S.deletedOpen=false;openSettings()},
@@ -2942,6 +2959,17 @@ const act={
     }catch(e){toast('建立失敗：'+(e.code||e.message))}
   }
 };
+
+const BACK_ACTIONS=['hv','showFootCountry','locateFootCountry','fcountry','fyear','ftrip','footMapFocus','footCluster','tab','day','pendingExpenses','flt','maptog','allf','stsc','stby','toggleHistory','publicDay'];
+for(const name of BACK_ACTIONS){
+  const original=act[name];if(!original)continue;
+  act[name]=function(value,element){
+    if(name==='hv'&&value==='trips'&&!S.tid){backResetFoot();return}
+    const before=backCapture(),result=original(value,element);
+    backRemember(before);return result;
+  };
+}
+
 document.addEventListener('keydown',ev=>{
   const t=ev.target;
   if((ev.key=='Enter'||ev.key==' ')&&t.getAttribute&&t.getAttribute('role')=='button'){ev.preventDefault();t.click()}
@@ -2963,9 +2991,10 @@ function applyFootprintZoom(map,[x,y,oldWidth,oldHeight],factor,anchorX,anchorY,
   setFootprintView(map,x+oldWidth*(anchorX-nextX*ratio),y+oldHeight*(anchorY-nextY*ratio),width);
 }
 function saveFootprintView(map){
+  const before=backCapture();
   const [x,y,width]=map.getAttribute('viewBox').split(' ').map(Number);
   S.footPan={x,y,width};
-  render();
+  render();backRemember(before);
 }
 function startFootprintDrag(map,moved=false){
   const points=[...footprintPointers.values()];
@@ -3032,7 +3061,7 @@ document.documentElement.dataset.t=ls('tl_theme')=='dark'?'dark':'light';
 setThemeColor();
 document.documentElement.dataset.art=ls('tl_art')||'scene';
 const first=new URLSearchParams(location.search).get('t');
-first?openTrip(first,false,history.state?.tab,history.state?.day):render();
+if(first){openTrip(first,false,history.state?.tab,history.state?.day);backGuard()}else render();
 </script>
 </body>
 </html>

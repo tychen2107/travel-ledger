@@ -235,9 +235,62 @@ let S={bk:[],info:{},plists:null,slists:[],mapOpen:true,user:null,local:[],cloud
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)}
 const NOMEM=['fa','fn','sm','stn','fpn','hpn','fnt','hnt','lnn','sl','fln','hln','fnote'];
 function noMem(root){root.querySelectorAll('input,textarea').forEach(el=>{if(NOMEM.includes(el.id)||/^p_/.test(el.id)||el.classList.contains('sv')){el.setAttribute('autocomplete','off');el.setAttribute('autocorrect','off');el.setAttribute('spellcheck','false')}})}
-function sheet(h){$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'))}
+// Keep only one browser history guard per URL. The actual previous views
+// are session-only UI snapshots: no trip or account data is written to history.
+const backToken=Math.random().toString(36).slice(2),backSteps=[];
+let backURL=location.href,backArmed=false;
+const BACK_FIELDS=['hv','fy','fc','ft','footMapFocus','footCluster','footPan','tab','day','todayShortcut','flt','mapOpen','allF','stSc','stBy','historyOpen'];
+function backCapture(){
+  return {fields:Object.fromEntries(BACK_FIELDS.map(k=>[k,S[k]??null])),scroll:window.scrollY||0,publicDay:access.publicDay??null};
+}
+function backRouteChanged(){
+  backSteps.length=0;backURL=location.href;backArmed=history.state?.travelBack===backToken;
+}
+function backGuard(){
+  if(backURL!==location.href)backRouteChanged();
+  if(history.state?.travelBack===backToken){backArmed=true;return}
+  try{history.pushState({...history.state,travelBack:backToken},'',location.href);backArmed=true}catch{}
+}
+function backRemember(before){
+  const after=backCapture();
+  if(JSON.stringify(before.fields)===JSON.stringify(after.fields)&&before.publicDay===after.publicDay)return;
+  backGuard();backSteps.push(before);
+}
+function backRestore(previous){
+  Object.assign(S,previous.fields);access.publicDay=previous.publicDay;
+  S.map=null;render();requestAnimationFrame(()=>window.scrollTo(0,previous.scroll));
+}
+function backResetFoot(){
+  backSteps.length=0;
+  Object.assign(S,{hv:'trips',fc:null,ft:null,footCluster:null,footPan:null,footMapFocus:false});
+  render();
+}
+function backPop(fallback){
+  // A different URL remains the original app's real trip/share navigation.
+  if(backURL!==location.href){backRouteChanged();fallback();return}
+  if(history.state?.travelBack===backToken){backArmed=true;return}
+  if(!backArmed){fallback();return}
+  backArmed=false;
+  if($('#sheet2').classList.contains('on')){closeSheet2();backGuard();return}
+  if($('#sheet').classList.contains('on')){
+    if(S.sf?.saving&&$('#stopSaveStatus')){backGuard();return}
+    if(S.sf?.protect&&$('#stopSaveStatus')&&!confirm('關閉會清除還沒儲存的內容。確定離開嗎？')){backGuard();return}
+    if($('#shareDraftPreview:not([hidden])')&&act.backToSharePick){act.backToSharePick();backGuard();return}
+    closeSheet();backGuard();return;
+  }
+  if(backSteps.length){
+    backRestore(backSteps.pop());
+    if(backSteps.length||S.tid||access.mode==='public')backGuard();
+    return;
+  }
+  if(S.hv==='foot'&&!S.tid){backResetFoot();return}
+  if(S.tid||access.mode==='public'||new URLSearchParams(location.search).has('new')){location.replace('./');return}
+  fallback();
+}
+
+function sheet(h){backGuard();$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'))}
 function closeSheet(){$('#sheet').classList.remove('on')}
-function sheet2(h){$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'))}
+function sheet2(h){backGuard();$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'))}
 function closeSheet2(){$('#sheet2').classList.remove('on')}
 
 /* ---------- trips list ---------- */
@@ -360,7 +413,7 @@ function openTrip(id,push=true,tab='plan',day=null,join=null){
   Object.assign(S,{tid:id,trip:null,me:null,exps:[],stops:[],bk:[],slists:[],plists:null});
   access.token=TOKEN.test(join??'')?join:null;
   access.pending={id,tab,day,join};
-  if(push)try{history.pushState({tab,day},'',(new URL(makeUrl(join?{t:id,join}:{t:id,account:primaryMode?'primary':'device'}))).search)}catch{}
+  if(push)try{history.pushState({tab,day},'',(new URL(makeUrl(join?{t:id,join}:{t:id,account:primaryMode?'primary':'device'}))).search);backRouteChanged()}catch{}
   render();
   if(!S.authReady)return;
   if(!S.user){if(!access.token)access.error='只有已核准的旅伴能進入。請向建立者索取邀請。';render();return;}
@@ -533,6 +586,7 @@ onAuthStateChanged(auth,u=>{
   if(S.u1){S.u1();S.u1=null}
   S.user=u;S.authReady=true;
   if(!changed&&!first)return;
+  backSteps.length=0;
   S.local=[];S.cloud=[];S.info={};S.foot={};S.pcache={};
   if(u){
     S.u1=onSnapshot(doc(db,'secureUsers',u.uid),{includeMetadataChanges:true},d=>{
@@ -600,7 +654,7 @@ function goHome(push=true,deletedTrip=null){
   if(push)try{history.pushState({},'',location.pathname)}catch(e){}
   render();
 }
-window.addEventListener('popstate',routeAccess);
+window.addEventListener('popstate',()=>backPop(routeAccess));
 
 /* ---------- calculations ---------- */
 const M=()=>S.trip.members.map(m=>({...m,name:S.trip.displayNames?.[m.id]||m.name}));
@@ -2865,7 +2919,7 @@ const act={
     }catch(e){toast('結清失敗：'+(e.code||e.message))}
     finally{S.settling=false;render()}
   },
-  home:()=>location.assign('./'),
+  home:()=>location.replace('./'),
   newTrip:()=>{if(S.user&&!S.user.isAnonymous)return newTripSheet();try{history.pushState({},'',location.pathname+'?new=1');}catch{}return routeAccess();},
   close:closeSheet,
   set:()=>{S.deletedOpen=false;openSettings()},
@@ -3313,6 +3367,17 @@ const act={
     }catch(e){toast('建立失敗：'+(e.code||e.message))}
   }
 };
+
+const BACK_ACTIONS=['hv','showFootCountry','locateFootCountry','fcountry','fyear','ftrip','footMapFocus','footCluster','tab','day','pendingExpenses','flt','maptog','allf','stsc','stby','toggleHistory','publicDay'];
+for(const name of BACK_ACTIONS){
+  const original=act[name];if(!original)continue;
+  act[name]=function(value,element){
+    if(name==='hv'&&value==='trips'&&!S.tid){backResetFoot();return}
+    const before=backCapture(),result=original(value,element);
+    backRemember(before);return result;
+  };
+}
+
 document.addEventListener('keydown',ev=>{
   const t=ev.target;
   if((ev.key=='Enter'||ev.key==' ')&&t.getAttribute&&t.getAttribute('role')=='button'){ev.preventDefault();t.click()}
@@ -3334,9 +3399,10 @@ function applyFootprintZoom(map,[x,y,oldWidth,oldHeight],factor,anchorX,anchorY,
   setFootprintView(map,x+oldWidth*(anchorX-nextX*ratio),y+oldHeight*(anchorY-nextY*ratio),width);
 }
 function saveFootprintView(map){
+  const before=backCapture();
   const [x,y,width]=map.getAttribute('viewBox').split(' ').map(Number);
   S.footPan={x,y,width};
-  render();
+  render();backRemember(before);
 }
 function startFootprintDrag(map,moved=false){
   const points=[...footprintPointers.values()];
@@ -3406,6 +3472,7 @@ document.addEventListener('click',ev=>{
 document.documentElement.dataset.t=ls('tl_theme')=='dark'?'dark':'light';
 setThemeColor();
 document.documentElement.dataset.art=ls('tl_art')||'scene';
+if(['t','view','new'].some(k=>new URLSearchParams(location.search).has(k)))backGuard();
 render();
 </script>
 </body>
