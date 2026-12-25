@@ -227,26 +227,41 @@ let S={bk:[],info:{},plists:null,slists:[],mapOpen:true,user:null,local:JSON.par
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)}
 const NOMEM=['fa','fn','sm','stn','fpn','hpn','fnt','hnt','lnn','sl','fln','hln','fnote'];
 function noMem(root){root.querySelectorAll('input,textarea').forEach(el=>{if(NOMEM.includes(el.id)||/^p_/.test(el.id)||el.classList.contains('sv')){el.setAttribute('autocomplete','off');el.setAttribute('autocorrect','off');el.setAttribute('spellcheck','false')}})}
-// Keep only one browser history guard per URL. The actual previous views
+// Give each in-app layer its own history entry. The actual previous views
 // are session-only UI snapshots: no trip or account data is written to history.
 const backToken=Math.random().toString(36).slice(2),backSteps=[];
-let backURL=location.href,backArmed=false;
+let backURL=location.href,backRoot=0,backActiveDepth=0,backMoving=false,backHandling=false;
 const BACK_FIELDS=['hv','fy','fc','ft','footMapFocus','footCluster','footPan','tab','day','todayShortcut','flt','mapOpen','allF','stSc','stBy','historyOpen'];
 function backCapture(){
   return {fields:Object.fromEntries(BACK_FIELDS.map(k=>[k,S[k]??null])),scroll:window.scrollY||0};
 }
+function backHistoryDepth(){
+  return history.state?.travelBack===backToken&&Number.isSafeInteger(history.state.travelDepth)?history.state.travelDepth:0;
+}
 function backRouteChanged(){
-  backSteps.length=0;backURL=location.href;backArmed=history.state?.travelBack===backToken;
+  backSteps.length=0;backURL=location.href;backRoot=0;backActiveDepth=backHistoryDepth();backMoving=false;
 }
-function backGuard(){
-  if(backURL!==location.href)backRouteChanged();
-  if(history.state?.travelBack===backToken){backArmed=true;return}
-  try{history.pushState({...history.state,travelBack:backToken},'',location.href);backArmed=true}catch{}
+function backDepth(){
+  return backRoot+backSteps.length+Number($('#sheet').classList.contains('on'))+Number($('#sheet2').classList.contains('on'));
 }
+function backMove(delta){if(delta){backMoving=true;history.go(delta)}}
+function backSync(){
+  if(backURL!==location.href){backRouteChanged();return}
+  if(backMoving||backHandling)return;
+  const want=backDepth(),current=backHistoryDepth();backActiveDepth=current;
+  if(want<current){backMove(want-current);return}
+  for(let i=current+1;i<=want;i++){
+    history.pushState({...history.state,travelBack:backToken,travelDepth:i},'',location.href);
+    backActiveDepth=i;
+  }
+}
+// Directly opened trip/share URLs get a virtual home layer; normal trip
+// navigation already has its own real URL entry.
+function backGuard(){if(backURL!==location.href)backRouteChanged();backRoot=1;backSync()}
 function backRemember(before){
   const after=backCapture();
   if(JSON.stringify(before.fields)===JSON.stringify(after.fields))return;
-  backGuard();backSteps.push(before);
+  backSteps.push(before);backSync();
 }
 function backRestore(previous){
   Object.assign(S,previous.fields);
@@ -255,34 +270,36 @@ function backRestore(previous){
 function backResetFoot(){
   backSteps.length=0;
   Object.assign(S,{hv:'trips',fc:null,ft:null,footCluster:null,footPan:null,footMapFocus:false});
-  render();
+  render();backSync();
 }
-function backPop(fallback){
-  // A different URL remains the original app's real trip/share navigation.
-  if(backURL!==location.href){backRouteChanged();fallback();return}
-  if(history.state?.travelBack===backToken){backArmed=true;return}
-  if(!backArmed){fallback();return}
-  backArmed=false;
-  if($('#sheet2').classList.contains('on')){closeSheet2();backGuard();return}
+function backOne(fallback){
+  if($('#sheet2').classList.contains('on')){closeSheet2();return}
   if($('#sheet').classList.contains('on')){
-    
-    closeSheet();backGuard();return;
+    closeSheet();return;
   }
-  if(backSteps.length){
-    backRestore(backSteps.pop());
-    if(backSteps.length||S.tid)backGuard();
-    return;
+  if(backSteps.length){backRestore(backSteps.pop());return}
+  if(backRoot){
+    backRoot=0;
+    if(S.tid){goHome(false);history.replaceState({},'','./');backRouteChanged();return}
   }
   if(S.hv==='foot'&&!S.tid){backResetFoot();return}
-  if(S.tid){goHome(false);history.replaceState({},'','./');backRouteChanged();return}
-  // The visible home is already the app root. Do not open an old trip.
-  render();
+  fallback();
 }
-
-function sheet(h){backGuard();$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'))}
-function closeSheet(){$('#sheet').classList.remove('on')}
-function sheet2(h){backGuard();$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'))}
-function closeSheet2(){$('#sheet2').classList.remove('on')}
+function backPop(fallback){
+  if(backURL!==location.href){backRouteChanged();fallback();return}
+  const landed=backHistoryDepth(),prior=backActiveDepth;backActiveDepth=landed;
+  if(backMoving){backMoving=false;backSync();return}
+  if(landed>=prior){backSync();return}
+  backHandling=true;try{backOne(fallback)}finally{backHandling=false}
+  if(backURL!==location.href)return;
+  const want=backDepth();
+  if(want>landed&&want<=prior){backMove(want-landed);return}
+  backSync();
+}
+function sheet(h){$('#sbody').innerHTML=h;$('#sheet').classList.add('on');noMem($('#sbody'));backSync()}
+function closeSheet(){$('#sheet').classList.remove('on');queueMicrotask(backSync)}
+function sheet2(h){$('#sbody2').innerHTML=h;$('#sheet2').classList.add('on');noMem($('#sbody2'));backSync()}
+function closeSheet2(){$('#sheet2').classList.remove('on');queueMicrotask(backSync)}
 
 /* ---------- trips list ---------- */
 function addTrip(id,name){
@@ -3057,6 +3074,8 @@ document.addEventListener('click',ev=>{
   if(t)act[t.dataset.a]?.(t.dataset.v,t);
 });
 
+new MutationObserver(()=>backSync()).observe($('#sheet'),{subtree:true,childList:true,attributes:true,attributeFilter:['class','hidden']});
+new MutationObserver(()=>backSync()).observe($('#sheet2'),{attributes:true,attributeFilter:['class']});
 document.documentElement.dataset.t=ls('tl_theme')=='dark'?'dark':'light';
 setThemeColor();
 document.documentElement.dataset.art=ls('tl_art')||'scene';
